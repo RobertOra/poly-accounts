@@ -314,7 +314,7 @@
   function chart(series, w, change) {
     if (!series || series.length < 2) return `<div class="empty">Not enough history for this range yet.</div>`;
     const W = 340, H = 92, ys = series.map(s => s[1]);
-    let lo = Math.min(...ys, 0), hi = Math.max(...ys, 0); if (hi - lo < 1e-9) { hi += 1; lo -= 1; }
+    let lo = Math.min(...ys, 0), hi = Math.max(...ys, 0); if (hi - lo < 1) { const pad = (1 - (hi - lo)) / 2; hi += pad; lo -= pad; }   // at least $1 tall: cent-level noise stays flat
     const now = Date.now() / 1000, t0 = range === 'all' ? series[0][0] : Math.min(series[0][0], now - RANGE_SECS[range]), t1 = Math.max(series[series.length - 1][0], now), x = t => (t1 > t0 ? ((t - t0) / (t1 - t0)) * W : 0), y = v => H - 4 - ((v - lo) / (hi - lo)) * (H - 8);
     const drawn = series[series.length - 1][0] < t1 ? [...series, [t1, ys[ys.length - 1]]] : series;   // same window on every chart: range start → now
     const pts = drawn.map(s => `${x(s[0]).toFixed(1)},${y(s[1]).toFixed(1)}`).join(' ');
