@@ -144,7 +144,7 @@
 </div>
 <div class="updated" id="updated"></div>
 <main id="main"></main>
-<script src="kalshi.js?v=a92348d0e5"></script>
+<script src="kalshi.js?v=71a6dc7ff3"></script>
 <script>
 { const f = window.fetch.bind(window); window.fetch = (u, o = {}) => f(u, { ...o, signal: o.signal || AbortSignal.timeout(15000) }); }
 </script>
@@ -307,7 +307,9 @@
     const end = series[series.length - 1][1];
     const since = range === 'all' ? 0 : Date.now() / 1000 - RANGE_SECS[range];
     const rewardsInRange = rewards.reduce((s, [t, x]) => s + (t >= since ? x : 0), 0);
-    return { change: range === 'all' ? end : end - series[0][1], series, rewardsInRange };
+    // 1D/1W/1M: the chart shows the change since the range began (starts at 0, ends at the P&L number above it)
+    const base = range === 'all' ? 0 : series[0][1];
+    return { change: end - base, series: base ? series.map(([t, v]) => [t, v - base]) : series, rewardsInRange };
   }
   function chart(series, w, change) {
     if (!series || series.length < 2) return `<div class="empty">Not enough history for this range yet.</div>`;
@@ -414,7 +416,7 @@
     const open = range === 'all' ? s.positions.reduce((t, p) => t + p.pnl, 0) : 0;
     const realized = sets.filter(x => x.ts >= since).reduce((t, x) => t + x.pnl, 0) + open;
     const rewardsInRange = (s.rewards || []).reduce((t, r) => t + (r[0] >= since ? r[1] : 0), 0);
-    let run = sets.filter(x => x.ts < since).reduce((t, x) => t + x.pnl, 0);
+    let run = 0;   // the chart shows the change within the range, so it starts at 0
     // always a line: flat across the range when nothing settled in it (P&L simply didn't move)
     const now = Math.floor(Date.now() / 1000), start = range === 'all' ? (sets[0]?.ts ?? now - 86400) : since;
     const series = [[start, run]];

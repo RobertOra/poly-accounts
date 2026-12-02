@@ -63,9 +63,9 @@ var KalshiClient = (() => {
 
   async function subaccount(acct, n, cash) {
     const q = `subaccount=${n}`;
-    const [posRaw, fillsRaw, setRaw, ordersRaw] = await Promise.all([
+    const [posRaw, fillsAll, setRaw, ordersRaw] = await Promise.all([
       pages(acct, '/trade-api/v2/portfolio/positions', 'market_positions', q),
-      get(acct, '/trade-api/v2/portfolio/fills', `?${q}&limit=50`).then(j => j.fills || []),
+      pages(acct, '/trade-api/v2/portfolio/fills', 'fills', q, 10),   // all of them: closed trades are dated by their fills
       pages(acct, '/trade-api/v2/portfolio/settlements', 'settlements', q),
       pages(acct, '/trade-api/v2/portfolio/orders', 'orders', q + '&status=resting', 2),
     ]);
@@ -79,6 +79,7 @@ var KalshiClient = (() => {
       return { ticker: p.ticker, title: m.title || p.ticker, subtitle: side === 'Yes' ? (m.yes_sub_title || '') : (m.no_sub_title || ''),
         side, shares, avg: shares ? cost / shares : null, price, value, cost, pnl: value - cost, pct: cost ? ((value - cost) / cost) * 100 : null };
     }))).filter(Boolean).sort((a, b) => b.value - a.value);
+    const fillsRaw = fillsAll.slice(0, 50);   // newest first; enough for the activity list
     const titles = {};
     await Promise.all([...new Set([...fillsRaw, ...setRaw, ...ordersRaw].map(x => x.ticker))].slice(0, 60).map(async t => { titles[t] = (await market(t)).title || t; }));
     // Kalshi's "sell Yes" while holding no Yes is really "buy No" (outcome_side says which contracts you end up with).
@@ -119,8 +120,22 @@ var KalshiClient = (() => {
     });
     // Trades closed before settlement (sold, not held to the result): Kalshi's own realized P&L and fees per market,
     // dated when that market was last traded. Settled markets drop out of /positions, so nothing is counted twice.
-    const closed = posRaw.map(p => ({ ticker: p.ticker, pnl: num(p, ['realized_pnl_dollars'], ['realized_pnl']) - num(p, ['fees_paid_dollars'], ['fees_paid']),
-      ts: parseTime(p.last_updated_ts) })).filter(x => Math.abs(x.pnl) >= 0.005);
+    // Each market's realized P&L is spread over the sales that closed it (by contracts), each fee is dated by its own fill;
+    // the position record's last_updated time is only a fallback (Kalshi touches it for other reasons too).
+    const closed = [];
+    for (const p of posRaw) {
+      const realized = num(p, ['realized_pnl_dollars'], ['realized_pnl']), fees = num(p, ['fees_paid_dollars'], ['fees_paid']);
+      const fs = fillsAll.filter(f => f.ticker === p.ticker), fallback = parseTime(p.last_updated_ts);
+      const closes = fs.filter(f => (f.action || '').toLowerCase() === 'sell' && (f.outcome_side || f.side || '').toLowerCase() === (f.side || '').toLowerCase());
+      const n = closes.reduce((t, f) => t + num(f, ['count_fp', 'count']), 0);
+      if (Math.abs(realized) >= 0.005) {
+        if (n > 0) for (const f of closes) closed.push({ ticker: p.ticker, pnl: (realized * num(f, ['count_fp', 'count'])) / n, ts: parseTime(f.created_time) });
+        else closed.push({ ticker: p.ticker, pnl: realized, ts: fallback });
+      }
+      let paid = 0;
+      for (const f of fs) { const fee = num(f, ['fee_cost_dollars', 'fee_cost']); if (fee) { paid += fee; closed.push({ ticker: p.ticker, pnl: -fee, ts: parseTime(f.created_time) }); } }
+      if (Math.abs(fees - paid) >= 0.005) closed.push({ ticker: p.ticker, pnl: -(fees - paid), ts: fallback });
+    }
     return { n, nick: acct.nick, accountId: acct.id, cash, positions, orders: ordersRaw.length, orderList: orders, fills, settlements, closed };
   }
 
