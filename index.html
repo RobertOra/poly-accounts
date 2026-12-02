@@ -498,13 +498,9 @@
     // combined chart: each account's P&L line held between its points, added up
     const lines = parts.filter(p => p.series?.length > 1).map(p => p.series);
     const ts = [...new Set(lines.flatMap(l => l.map(q => q[0])))].sort((a, b) => a - b);
-    const lerp = (a, b, t) => (b[0] === a[0] ? b[1] : a[1] + ((b[1] - a[1]) * (t - a[0])) / (b[0] - a[0]));
-    const at = (l, t, right) => {   // right = value just after t (after a step), else just before
-      if (t < l[0][0]) return l[0][1];
-      if (t > l[l.length - 1][0]) return l[l.length - 1][1];
-      const j = right ? l.findLastIndex(p => p[0] <= t) : l.findIndex(p => p[0] >= t);
-      return l[j][0] === t ? l[j][1] : right ? lerp(l[j], l[j + 1], t) : lerp(l[j - 1], l[j], t);
-    };
+    // each line holds its value until its next point (same reading as the cards and their hover), so the combined
+    // line at any moment is exactly the sum of the cards at that moment. right = just after t (after a step at t).
+    const at = (l, t, right) => { const j = l.findLastIndex(p => (right ? p[0] <= t : p[0] < t)); return j >= 0 ? l[j][1] : l[0][1]; };
     const series = ts.length > 1 ? ts.flatMap(t => {
       const a = lines.reduce((s, l) => s + at(l, t, false), 0), b = lines.reduce((s, l) => s + at(l, t, true), 0);
       return Math.abs(a - b) < 1e-9 ? [[t, b]] : [[t, a], [t, b]];
