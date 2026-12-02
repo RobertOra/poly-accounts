@@ -257,7 +257,7 @@
   let updatedAt = 0;
   async function loadAccount(w) {
     const d = data[w] || (data[w] = {});
-    const res = await Promise.allSettled([get(`/value?user=${w}`), get(`/user-pnl?user=${w}&interval=${range}`), loadPositions(w),
+    const res = await Promise.allSettled([get(`/value?user=${w}`), get(`/user-pnl?user=${w}&interval=all`), loadPositions(w),   // every range is cut from the all-time history (pnlStats)
       get(`/activity?user=${w}&limit=${ui.moreAct[w] ? 40 : ROWS + 1}`), getCash(w), loadRewards(w)]);
     const [value, pnl, positions, activity, cash, rewards] = res;
     if (rewards.status === 'fulfilled') d.rewards = rewards.value;
@@ -307,9 +307,12 @@
     const end = series[series.length - 1][1];
     const since = range === 'all' ? 0 : Date.now() / 1000 - RANGE_SECS[range];
     const rewardsInRange = rewards.reduce((s, [t, x]) => s + (t >= since ? x : 0), 0);
-    // 1D/1W/1M: the chart shows the change since the range began (starts at 0, ends at the P&L number above it)
-    const base = range === 'all' ? 0 : series[0][1];
-    return { change: end - base, series: base ? series.map(([t, v]) => [t, v - base]) : series, rewardsInRange };
+    if (range === 'all') return { change: end, series, rewardsInRange };
+    // 1D/1W/1M are cut from the same all-time hourly history, starting from its value AT the range start (0 if the account
+    // is newer), so every range agrees with the end of All. The chart shows the change: starts at 0, ends at the P&L shown.
+    const i = series.findLastIndex(p => p[0] <= since), base = i >= 0 ? series[i][1] : 0;
+    const cut = [[since, 0], ...series.filter(p => p[0] > since).map(([t, v]) => [t, v - base])];
+    return { change: end - base, series: cut, rewardsInRange };
   }
   function chart(series, w, change) {
     if (!series || series.length < 2) return `<div class="empty">Not enough history for this range yet.</div>`;
@@ -317,7 +320,12 @@
     let lo = Math.min(...ys, 0), hi = Math.max(...ys, 0); if (hi - lo < 1) { const pad = (1 - (hi - lo)) / 2; hi += pad; lo -= pad; }   // at least $1 tall: cent-level noise stays flat
     const now = Date.now() / 1000, t0 = range === 'all' ? series[0][0] : Math.min(series[0][0], now - RANGE_SECS[range]), t1 = Math.max(series[series.length - 1][0], now), x = t => (t1 > t0 ? ((t - t0) / (t1 - t0)) * W : 0), y = v => H - 4 - ((v - lo) / (hi - lo)) * (H - 8);
     const drawn = series[series.length - 1][0] < t1 ? [...series, [t1, ys[ys.length - 1]]] : series;   // same window on every chart: range start → now
-    const pts = drawn.map(s => `${x(s[0]).toFixed(1)},${y(s[1]).toFixed(1)}`).join(' ');
+    let thin = drawn;   // long histories: keep each pixel column's low and high (in time order) so spikes still show
+    if (drawn.length > 2 * W) { thin = []; let col = null, lo2, hi2;
+      const flush = () => { if (col !== null) thin.push(...(lo2[0] <= hi2[0] ? [lo2, hi2] : [hi2, lo2]).filter((p, k, a) => k === 0 || p !== a[0])); };
+      for (const p of drawn) { const c = Math.round(x(p[0])); if (c !== col) { flush(); col = c; lo2 = hi2 = p; } else { if (p[1] < lo2[1]) lo2 = p; if (p[1] > hi2[1]) hi2 = p; } }
+      flush(); if (thin[thin.length - 1] !== drawn[drawn.length - 1]) thin.push(drawn[drawn.length - 1]); }
+    const pts = thin.map(s => `${x(s[0]).toFixed(1)},${y(s[1]).toFixed(1)}`).join(' ');
     const d = change ?? ys[ys.length - 1] - ys[0];   // colour follows the P&L number shown above the chart
     const col = Math.abs(d) < 0.005 ? 'var(--faint)' : d > 0 ? 'var(--up)' : 'var(--down)';   // flat = grey, not a gain
     return `<div class="chart" data-w="${w}" data-t0="${t0}" data-t1="${t1}"><div class="tip"></div>
@@ -857,9 +865,7 @@
     }
     if (b.dataset.range) {
       range = b.dataset.range; store.set('range', range);
-      for (const w in data) data[w].pnl = null; render();
-      await Promise.all(accounts.map(async a => { try { data[a.w].pnl = (await get(`/user-pnl?user=${a.w}&interval=${range}`))?.points || []; } catch { data[a.w].pnl = []; } }));
-      render();
+      render();   // all ranges come from the all-time history already loaded
     } else if (b.id === 'refresh') { await refresh(); }
     else if (b.dataset.orders) {
       const k = b.dataset.orders; ui.orders[k] = !ui.orders[k];
