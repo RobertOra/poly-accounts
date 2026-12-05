@@ -194,12 +194,24 @@
   // Polymarket read-only keys (for resting orders), per wallet: { base, key }. They arrive in the extension's "with keys" link.
   let polyKeys = store.get('polyKeys', {});
   const savePolyKeys = () => store.set('polyKeys', polyKeys);
+  // returns the wallets whose keys the link carried
   const importPolyKeys = hash => {
     const m = String(hash).match(/[#&]poly=([A-Za-z0-9_-]+)/);
-    if (!m) return 0;
-    try { const got = PolyOrders.fromLink(m[1]); Object.assign(polyKeys, got); savePolyKeys(); return Object.keys(got).length; } catch { return 0; }
+    if (!m) return [];
+    try { const got = PolyOrders.fromLink(m[1]); Object.assign(polyKeys, got); savePolyKeys(); return Object.keys(got); } catch { return []; }
   };
-  importPolyKeys(location.hash);
+  const linkKeyWallets = importPolyKeys(location.hash);
+  // a key carries its account's wallet, which is all the public data needs: add accounts a link's keys name but its list doesn't
+  async function addKeyAccounts(wallets) {
+    const missing = wallets.filter(w => !accounts.some(a => a.w === w));
+    for (const w of missing) {
+      let p = {};
+      try { const r = await fetch(`${GAMMA}/public-profile?address=${w}`); if (r.ok) p = await r.json(); } catch {}
+      accounts.push(Object.fromEntries(Object.entries({ w, n: p.name || p.pseudonym || short(w), u: p.name || undefined, i: p.profileImage || undefined }).filter(([, v]) => v)));
+    }
+    if (missing.length) saveAccounts();
+    return missing.length;
+  }
   const listFromHash = h => {
     const raw = decodeURIComponent(String(h || '').replace(/^.*#/, '')).split('&')[0];
     if (!raw || raw.startsWith('import=') || raw.startsWith('k=') || raw.startsWith('kalshi=') || raw.startsWith('poly=')) return null;
@@ -591,7 +603,7 @@
         saveK();
       } catch {}
     }
-    const pk = importPolyKeys(hash);
+    const pkW = importPolyKeys(hash), pk = pkW.length;
     let list = null;
     const im = hash.match(/#import=([A-Za-z0-9_-]+)/);
     if (im) { try { list = JSON.parse(b64urlDecode(im[1])).filter(a => /^0x[0-9a-f]{40}$/i.test(a.w)); } catch {} }
@@ -600,6 +612,7 @@
       const wasHidden = new Set(accounts.filter(a => a.h).map(a => a.w));
       accounts = list.map(a => (wasHidden.has(a.w) ? { ...a, h: true } : a)); saveAccounts(); pm = list.length;
     }
+    pm += await addKeyAccounts(pkW);
     if (kn) await loadKalshi();
     return [pm && `${pm} Polymarket account${pm > 1 ? 's' : ''}`, kn && `${kn} Kalshi account${kn > 1 ? 's' : ''}`, pk && `${pk} order key${pk > 1 ? 's' : ''}`].filter(Boolean).join(' and ');
   }
@@ -614,6 +627,8 @@
     }
     return out;
   }
+  // Edit list: accounts with a read-only key show their resting-order count ("–" until it has loaded)
+  const restingNote = w => (polyKeys[w] ? ` · Resting orders: ${Array.isArray(data[w]?.orders) ? data[w].orders.length : '–'}` : '');
   function editor() {
     // one list: every account and Kalshi subaccount, in card order; drag ≡ to reorder
     const items = allItems();
@@ -626,7 +641,7 @@
           <button class="ebtn" data-totalhide aria-label="${x.hidden ? 'Show' : 'Hide'}">${x.hidden ? EYEOFF : EYE}</button><span class="ebtn-space"></span></div>`;
       if (x.type === 'pm') return `<div class="erow drow ${x.hidden ? 'hidden' : ''}" data-key="${x.key}">
           <span class="handle" aria-label="Drag to reorder"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6.5h12M4 10h12M4 13.5h12"/></svg></span>${avatar(x.a)}
-          <div class="t"><div class="a">${esc(x.label)}</div><div class="b">Polymarket · ${short(x.a.w)}${x.hidden ? ' · hidden' : ''}</div></div>
+          <div class="t"><div class="a">${esc(x.label)}</div><div class="b">Polymarket · ${short(x.a.w)}${restingNote(x.a.w)}${x.hidden ? ' · hidden' : ''}</div></div>
           <button class="ebtn" data-hidew="${x.a.w}" aria-label="${x.hidden ? 'Show' : 'Hide'}">${x.hidden ? EYEOFF : EYE}</button>
           <button class="ebtn del" data-delw="${x.a.w}" aria-label="Remove"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 5l10 10M15 5L5 15"/></svg></button></div>`;
       const k = kAcctOf(x.s), n = x.s.n;
@@ -841,7 +856,7 @@
     }
     if (b.dataset.delw) {
       const i = accounts.findIndex(x => x.w === b.dataset.delw), a = accounts[i];
-      if (confirm(`Remove ${nameOf(a)} from this list?`)) { accounts.splice(i, 1); delete data[a.w]; saveAccounts(); render(); }
+      if (confirm(`Remove ${nameOf(a)} from this list?`)) { accounts.splice(i, 1); delete data[a.w]; if (polyKeys[a.w]) { delete polyKeys[a.w]; savePolyKeys(); } saveAccounts(); render(); }
       return;
     }
     if (b.dataset.ksubhide || b.dataset.ksubrename) {
@@ -916,14 +931,15 @@
 
   if (pendingNames) {
     $('main').innerHTML = '<div class="none">Finding accounts…</div>';
-    resolveNames(pendingNames).then(list => {
+    resolveNames(pendingNames).then(async list => {
       if (list.length) {
         const wasHidden = new Set(accounts.filter(a => a.h).map(a => a.w));   // a new link keeps per-device hidden settings
         accounts = list.map(a => (wasHidden.has(a.w) ? { ...a, h: true } : a)); saveAccounts();
       }
+      await addKeyAccounts(linkKeyWallets);
       render(); refresh();
     });
-  } else { if (accounts.length) syncUrl(); render(); refresh(); }
+  } else { addKeyAccounts(linkKeyWallets).finally(() => { if (accounts.length) syncUrl(); render(); refresh(); }); }
   setInterval(() => { if (!document.hidden) refresh(); }, 60000);
   setInterval(() => { if (updatedAt && !ed.open) $('updated').textContent = 'Updated ' + ago(updatedAt / 1000); }, 15000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - updatedAt > 20000) refresh(); });
