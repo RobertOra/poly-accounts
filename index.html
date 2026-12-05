@@ -627,8 +627,8 @@
     }
     return out;
   }
-  // Edit list: accounts with a read-only key show their resting-order count ("–" until it has loaded)
-  const restingNote = w => (polyKeys[w] ? ` · Resting orders: ${Array.isArray(data[w]?.orders) ? data[w].orders.length : '–'}` : '');
+  // Edit list: whether this account has a read-only key (resting orders shown) or not
+  const restingNote = w => (polyKeys[w] ? ' · Resting orders: on' : ' · Resting orders: off');
   function editor() {
     // one list: every account and Kalshi subaccount, in card order; drag ≡ to reorder
     const items = allItems();
