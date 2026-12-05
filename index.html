@@ -145,6 +145,7 @@
 <div class="updated" id="updated"></div>
 <main id="main"></main>
 <script src="kalshi.js?v=71a6dc7ff3"></script>
+<script src="polyorders.js?v=b93cca6216"></script>
 <script>
 { const f = window.fetch.bind(window); window.fetch = (u, o = {}) => f(u, { ...o, signal: o.signal || AbortSignal.timeout(15000) }); }
 </script>
@@ -190,9 +191,18 @@
       } catch {}
     }
   }
+  // Polymarket read-only keys (for resting orders), per wallet: { base, key }. They arrive in the extension's "with keys" link.
+  let polyKeys = store.get('polyKeys', {});
+  const savePolyKeys = () => store.set('polyKeys', polyKeys);
+  const importPolyKeys = hash => {
+    const m = String(hash).match(/[#&]poly=([A-Za-z0-9_-]+)/);
+    if (!m) return 0;
+    try { const got = PolyOrders.fromLink(m[1]); Object.assign(polyKeys, got); savePolyKeys(); return Object.keys(got).length; } catch { return 0; }
+  };
+  importPolyKeys(location.hash);
   const listFromHash = h => {
     const raw = decodeURIComponent(String(h || '').replace(/^.*#/, '')).split('&')[0];
-    if (!raw || raw.startsWith('import=') || raw.startsWith('k=') || raw.startsWith('kalshi=')) return null;
+    if (!raw || raw.startsWith('import=') || raw.startsWith('k=') || raw.startsWith('kalshi=') || raw.startsWith('poly=')) return null;
     const items = raw.split(',').map(x => x.trim().replace(/^@/, '')).filter(Boolean);
     return items.length && items.every(x => /^(0x[0-9a-fA-F]{40}|[A-Za-z0-9_.-]{1,64})$/.test(x)) ? items : null;
   };
@@ -201,10 +211,14 @@
     return items && store.get('importedFrom', '') !== items.join(',') ? items : null;   // same link as before: keep manual edits
   })();
   const pmInOrder = () => { try { return allItems().filter(x => x.type === 'pm').map(x => x.a); } catch { return accounts; } };
-  const shareLink = withKalshi => location.origin + location.pathname + '#' + pmInOrder().map(a => a.u || a.w).join(',') + (withKalshi && kAccts.length ? '&kalshi=' + KalshiClient.toLink(kAccts) : '');
+  const linkPolyKeys = () => Object.fromEntries(Object.entries(polyKeys).filter(([w]) => accounts.some(a => a.w === w)));
+  const hasKeys = () => kAccts.length > 0 || Object.keys(linkPolyKeys()).length > 0;
+  const shareLink = withKeys => location.origin + location.pathname + '#' + pmInOrder().map(a => a.u || a.w).join(',')
+    + (withKeys && kAccts.length ? '&kalshi=' + KalshiClient.toLink(kAccts) : '')
+    + (withKeys && Object.keys(linkPolyKeys()).length ? '&poly=' + PolyOrders.toLink(linkPolyKeys()) : '');
   function syncUrl() {
     const names = pmInOrder().map(a => a.u || a.w).join(',');
-    const target = location.pathname + (names ? '#' + names : '');   // Kalshi keys never go in the address bar
+    const target = location.pathname + (names ? '#' + names : '');   // keys (Kalshi, Polymarket read-only) never stay in the address bar
     if (location.pathname + location.hash !== target) history.replaceState(null, '', target);
     store.set('importedFrom', names);   // same string as the address, so reopening it isn't treated as a new link
   }
@@ -260,6 +274,14 @@
     const res = await Promise.allSettled([get(`/value?user=${w}`), get(`/user-pnl?user=${w}&interval=all`), loadPositions(w),   // every range is cut from the all-time history (pnlStats)
       get(`/activity?user=${w}&limit=${ui.moreAct[w] ? 40 : ROWS + 1}`), getCash(w), loadRewards(w)]);
     const [value, pnl, positions, activity, cash, rewards] = res;
+    // resting orders: only for accounts whose read-only key came over in a link from the extension
+    if (polyKeys[w]) {
+      try { d.orders = await PolyOrders.load(polyKeys[w], w); d.ordersErr = null; }
+      catch (e) {
+        if (e.auth) { d.orders = null; d.ordersErr = 'Resting orders: key not accepted. Copy a fresh link with keys from the extension.'; delete polyKeys[w]; savePolyKeys(); }
+        else d.ordersErr = "Resting orders didn't load; it will retry.";
+      }
+    } else { d.orders = null; d.ordersErr = null; }
     if (rewards.status === 'fulfilled') d.rewards = rewards.value;
     if (value.status === 'fulfilled') d.value = value.value?.value;
     if (pnl.status === 'fulfilled') d.pnl = pnl.value?.points || [];
@@ -358,6 +380,16 @@
         <div class="b">${kind}${a.outcome ? ` <span class="oc ${ocClass(a.outcome)}">${esc(a.outcome)}</span>` : ''}${a.type === 'TRADE' && a.price ? ' at ' + cents(a.price) : ''} · ${ago(a.timestamp)}</div></div>
       <div class="r"><div class="a">${usd(a.usdc_size)}</div></div></a>`;
   }
+  function pmOrders(w, d) {
+    if (d.ordersErr && !d.orders) return `<div class="err">${esc(d.ordersErr)}</div>`;
+    if (!d.orders?.length) return '';
+    const cash = d.orders.reduce((t, o) => t + o.cash, 0);
+    return `<button class="rewards orders-toggle" data-orders="${w}">Resting orders: <span>${d.orders.length}</span>${cash ? ` · <span>${usd(cash)}</span>` : ''} <i>${ui.orders[w] ? '▾' : '▸'}</i></button>
+      ${ui.orders[w] ? `<div class="orderlist">${d.orders.map(o => `<a class="row" href="https://polymarket.com/event/${esc(o.slug)}" target="_blank" rel="noopener">
+          ${o.icon ? `<img class="mi" src="${esc(o.icon)}" alt="" loading="lazy">` : '<span class="mi glyph" style="background:var(--chip)"></span>'}
+          <div class="t"><div class="a">${esc(o.title)}</div><div class="b">${o.action} <span class="oc ${/^yes$/i.test(o.outcome) ? 'yes' : /^no$/i.test(o.outcome) ? 'no' : ''}">${esc(o.outcome)}</span> · ${o.remaining.toLocaleString('en-US', { maximumFractionDigits: 1 })} at ${cents(o.price)}${o.ts ? ' · ' + ago(o.ts) : ''}</div></div>
+          <div class="r"><div class="a">${usd(o.remaining * o.price)}</div></div></a>`).join('')}</div>` : ''}`;
+  }
   function card(a) {
     const d = data[a.w] || {}, { change, series, rewardsInRange } = pnlStats(d.pnl, d.rewards), pos = d.positions || [];
     seriesMap[a.w] = series;
@@ -372,6 +404,7 @@
         <div class="stat"><div class="k">Open positions</div><div class="v">${d.positions ? pos.length : '…'}</div></div>
       </div>
       ${d.rewards?.length ? `<div class="rewards">Rewards (${rangeLabel}) <span class="${tone(rewardsInRange)}">${usd(rewardsInRange, true)}</span><span class="note">included in P&amp;L</span></div>` : ''}
+      ${pmOrders(a.w, d)}
       ${d.pnl ? chart(series, a.w, change) : '<div class="empty">Loading…</div>'}
       ${d.error ? `<div class="err">${esc(d.error)}</div>` : ''}
       <div class="sec"><div class="seg sm">
@@ -533,7 +566,7 @@
   // username, @username, profile link, wallet address, or a phone link -> candidate accounts
   async function findAccounts(q) {
     q = q.trim();
-    if (/poly-accounts\/?#|#import=|[#&]kalshi=/.test(q)) return { link: q };
+    if (/poly-accounts\/?#|#import=|[#&]kalshi=|[#&]poly=/.test(q)) return { link: q };
     const wallet = (q.match(/0x[0-9a-fA-F]{40}/) || [])[0];
     if (wallet) {
       const r = await fetch(`${GAMMA}/public-profile?address=${wallet}`);
@@ -558,6 +591,7 @@
         saveK();
       } catch {}
     }
+    const pk = importPolyKeys(hash);
     let list = null;
     const im = hash.match(/#import=([A-Za-z0-9_-]+)/);
     if (im) { try { list = JSON.parse(b64urlDecode(im[1])).filter(a => /^0x[0-9a-f]{40}$/i.test(a.w)); } catch {} }
@@ -567,7 +601,7 @@
       accounts = list.map(a => (wasHidden.has(a.w) ? { ...a, h: true } : a)); saveAccounts(); pm = list.length;
     }
     if (kn) await loadKalshi();
-    return [pm && `${pm} Polymarket account${pm > 1 ? 's' : ''}`, kn && `${kn} Kalshi account${kn > 1 ? 's' : ''}`].filter(Boolean).join(' and ');
+    return [pm && `${pm} Polymarket account${pm > 1 ? 's' : ''}`, kn && `${kn} Kalshi account${kn > 1 ? 's' : ''}`, pk && `${pk} order key${pk > 1 ? 's' : ''}`].filter(Boolean).join(' and ');
   }
   async function resolveNames(items) {
     const out = [];
@@ -616,8 +650,8 @@
           <div class="t"><div class="a">${esc(k.nick || 'Kalshi')}</div><div class="b">Kalshi · loading subaccounts…</div></div>
           <button class="ebtn del" data-kdel="${k.id}" aria-label="Remove Kalshi account"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 5l10 10M15 5L5 15"/></svg></button></div>`).join('')}
       ${accounts.length || kAccts.length ? `<button class="pick" data-copy="plain" style="margin-top:12px;width:100%;height:42px">${ed.copied === 'plain' ? 'Link copied' : 'Copy link'}</button>
-        ${kAccts.length ? `<button class="pick" data-copy="kalshi" style="margin-top:8px;width:100%;height:42px;background:var(--chip);color:var(--fg)">${ed.copied === 'kalshi' ? 'Link copied' : 'Copy link with Kalshi keys'}</button>` : ''}
-        <div class="hint2">Open the copied link on another device (or after reinstalling) to get the same accounts.${kAccts.length ? ' The second link also carries your read-only Kalshi keys; only send it to yourself.' : ''}</div>` : ''}
+        ${hasKeys() ? `<button class="pick" data-copy="kalshi" style="margin-top:8px;width:100%;height:42px;background:var(--chip);color:var(--fg)">${ed.copied === 'kalshi' ? 'Link copied' : 'Copy link with read-only keys'}</button>` : ''}
+        <div class="hint2">Open the copied link on another device (or after reinstalling) to get the same accounts.${hasKeys() ? ' The second link also carries your read-only keys (Kalshi, and Polymarket for resting orders); only send it to yourself.' : ''}</div>` : ''}
       <h2>Add a Polymarket account</h2>
       <form class="addbox" id="addform"><input id="addq" placeholder="Username, wallet, or a poly-accounts link" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
         <button type="submit">${ed.busy ? '…' : 'Find'}</button></form>
