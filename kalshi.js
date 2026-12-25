@@ -56,6 +56,8 @@ var KalshiClient = (() => {
     }
     return marketCache.get(ticker);
   };
+  // kalshi.com/events/<EVENT_TICKER> redirects to the full market page (checked in Chrome).
+  const link = m => (m && m.event_ticker ? `https://kalshi.com/events/${encodeURIComponent(m.event_ticker)}` : '');
   const yesPrice = m => {
     const bid = num(m, ['yes_bid_dollars'], ['yes_bid']), ask = num(m, ['yes_ask_dollars'], ['yes_ask']), last = num(m, ['last_price_dollars'], ['last_price']);
     return bid > 0 && ask > 0 ? (bid + ask) / 2 : last;
@@ -76,12 +78,12 @@ var KalshiClient = (() => {
       const side = count > 0 ? 'Yes' : 'No', shares = Math.abs(count);
       const yp = yesPrice(m), price = side === 'Yes' ? yp : 1 - yp;
       const cost = num(p, ['market_exposure_dollars'], ['market_exposure']), value = shares * price;
-      return { ticker: p.ticker, title: m.title || p.ticker, subtitle: side === 'Yes' ? (m.yes_sub_title || '') : (m.no_sub_title || ''),
+      return { ticker: p.ticker, url: link(m), title: m.title || p.ticker, subtitle: side === 'Yes' ? (m.yes_sub_title || '') : (m.no_sub_title || ''),
         side, shares, avg: shares ? cost / shares : null, price, value, cost, pnl: value - cost, pct: cost ? ((value - cost) / cost) * 100 : null };
     }))).filter(Boolean).sort((a, b) => b.value - a.value);
     const fillsRaw = fillsAll.slice(0, 50);   // newest first; enough for the activity list
-    const titles = {};
-    await Promise.all([...new Set([...fillsRaw, ...setRaw, ...ordersRaw].map(x => x.ticker))].slice(0, 60).map(async t => { titles[t] = (await market(t)).title || t; }));
+    const titles = {}, urls = {};
+    await Promise.all([...new Set([...fillsRaw, ...setRaw, ...ordersRaw].map(x => x.ticker))].slice(0, 60).map(async t => { const m = await market(t); titles[t] = m.title || t; urls[t] = link(m); }));
     // Kalshi's "sell Yes" while holding no Yes is really "buy No" (outcome_side says which contracts you end up with).
     // Show orders by that outcome at its own price; only orders that open a position tie up cash.
     const orders = ordersRaw.map(o => {
@@ -91,7 +93,7 @@ var KalshiClient = (() => {
       const opens = !sell || outcome !== side;
       const price = outcome === 'Yes' ? num(o, ['yes_price_dollars'], ['yes_price']) : num(o, ['no_price_dollars'], ['no_price']);
       const remaining = num(o, ['remaining_count_fp', 'remaining_count']);
-      return { ticker: o.ticker, title: titles[o.ticker] || o.ticker, side: opens ? outcome : side, action: opens ? 'Buy' : 'Sell',
+      return { ticker: o.ticker, url: urls[o.ticker] || '', title: titles[o.ticker] || o.ticker, side: opens ? outcome : side, action: opens ? 'Buy' : 'Sell',
         price: opens ? price : (side === 'Yes' ? num(o, ['yes_price_dollars'], ['yes_price']) : num(o, ['no_price_dollars'], ['no_price'])),
         remaining, cash: opens ? remaining * price : 0, ts: parseTime(o.created_time) };
     }).sort((a, b) => b.ts - a.ts);
@@ -102,7 +104,7 @@ var KalshiClient = (() => {
       const shown = opens ? outcome : side;
       const price = shown === 'Yes' ? num(f, ['yes_price_dollars'], ['yes_price']) : num(f, ['no_price_dollars'], ['no_price']);
       const count = num(f, ['count_fp', 'count']);
-      return { type: opens ? 'Bought' : 'Sold', ticker: f.ticker, title: titles[f.ticker] || f.ticker,
+      return { type: opens ? 'Bought' : 'Sold', ticker: f.ticker, url: urls[f.ticker] || '', title: titles[f.ticker] || f.ticker,
         side: shown, count, price, usd: count * price, ts: parseTime(f.created_time) };
     });
     // P&L per settled market = what the contracts were worth at settlement − cost − fees.
@@ -115,7 +117,7 @@ var KalshiClient = (() => {
       const result = String(s.market_result || '').toLowerCase();
       const v = result === 'yes' ? 1 : result === 'no' ? 0 : num(s, ['value_dollars'], ['value']);   // value of one Yes at settlement
       const revenue = result === 'yes' || result === 'no' || s.value != null ? yesN * v + noN * (1 - v) : num(s, ['revenue_dollars'], ['revenue']);
-      return { ticker: s.ticker, title: titles[s.ticker] || s.ticker, result: s.market_result, revenue, cost, pnl: revenue - cost - fees,
+      return { ticker: s.ticker, url: urls[s.ticker] || '', title: titles[s.ticker] || s.ticker, result: s.market_result, revenue, cost, pnl: revenue - cost - fees,
         ts: parseTime(s.settled_time) };
     });
     // Trades closed before settlement (sold, not held to the result): Kalshi's own realized P&L and fees per market,

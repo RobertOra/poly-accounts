@@ -144,7 +144,7 @@
 </div>
 <div class="updated" id="updated"></div>
 <main id="main"></main>
-<script src="kalshi.js?v=71a6dc7ff3"></script>
+<script src="kalshi.js?v=ab00be5f4e"></script>
 <script src="polyorders.js?v=b93cca6216"></script>
 <script>
 { const f = window.fetch.bind(window); window.fetch = (u, o = {}) => f(u, { ...o, signal: o.signal || AbortSignal.timeout(15000) }); }
@@ -478,21 +478,23 @@
     series.push([now, run]);
     return { realized, series, rewardsInRange, open };
   }
-  const kPositionRow = p => `<div class="row"><span class="mi glyph" style="color:#fff;background:#0a9b6d;font-weight:700">K</span>
+  const ropen = u => u ? `<a class="row" href="${esc(u)}" target="_blank" rel="noopener">` : '<div class="row">';
+  const rend = u => u ? '</a>' : '</div>';
+  const kPositionRow = p => `${ropen(p.url)}<span class="mi glyph" style="color:#fff;background:#0a9b6d;font-weight:700">K</span>
       <div class="t"><div class="a">${esc(p.title)}${p.subtitle ? ' · ' + esc(p.subtitle) : ''}</div>
         <div class="b"><span class="oc ${p.side === 'Yes' ? 'yes' : 'no'}">${p.side}</span> · ${p.shares.toLocaleString('en-US', { maximumFractionDigits: 1 })} at ${cents(p.avg)} → ${cents(p.price)}</div></div>
-      <div class="r"><div class="a">${usd(p.value)}</div><div class="b ${tone(p.pnl)}">${usd(p.pnl, true)} ${pct(p.pct)}</div></div></div>`;
+      <div class="r"><div class="a">${usd(p.value)}</div><div class="b ${tone(p.pnl)}">${usd(p.pnl, true)} ${pct(p.pct)}</div></div>${rend(p.url)}`;
   const kActivityRow = a => a.kind === 'reward'
     ? `<div class="row"><span class="mi glyph">${GIFT}</span>
         <div class="t"><div class="a">Liquidity reward</div><div class="b">${a.event ? esc(a.event) + ' · ' : ''}${ago(a.ts)}</div></div>
         <div class="r"><div class="a up">${usd(a.amount, true)}</div></div></div>`
     : a.kind === 'settle'
-    ? `<div class="row"><span class="mi glyph">${GIFT.replace('GIFT', '')}</span>
+    ? `${ropen(a.url)}<span class="mi glyph">${GIFT.replace('GIFT', '')}</span>
         <div class="t"><div class="a">${esc(a.title)}</div><div class="b">Settled${a.result ? ' · ' + esc(String(a.result).toUpperCase()) + ' won' : ''} · ${ago(a.ts)}</div></div>
-        <div class="r"><div class="a ${tone(a.pnl)}">${usd(a.pnl, true)}</div></div></div>`
-    : `<div class="row"><span class="mi glyph" style="color:#fff;background:#0a9b6d;font-weight:700">K</span>
+        <div class="r"><div class="a ${tone(a.pnl)}">${usd(a.pnl, true)}</div></div>${rend(a.url)}`
+    : `${ropen(a.url)}<span class="mi glyph" style="color:#fff;background:#0a9b6d;font-weight:700">K</span>
         <div class="t"><div class="a">${esc(a.title)}</div><div class="b">${a.type} <span class="oc ${a.side === 'Yes' ? 'yes' : 'no'}">${a.side}</span> at ${cents(a.price)} · ${ago(a.ts)}</div></div>
-        <div class="r"><div class="a">${usd(a.usd)}</div></div></div>`;
+        <div class="r"><div class="a">${usd(a.usd)}</div></div>${rend(a.url)}`;
   function kalshiCard(s) {
     const key = s.accountId + '-' + s.n, posValue = s.positions.reduce((t, p) => t + p.value, 0), { realized, series, rewardsInRange, open } = kalshiStats(s);
     seriesMap[key] = series;
@@ -511,9 +513,9 @@
       ${s.rewards?.length ? `<div class="rewards">Rewards (${rangeLabel}) <span class="${tone(rewardsInRange)}">${usd(rewardsInRange, true)}</span><span class="note">included in P&amp;L</span></div>` : ''}
       ${s.positions.length ? `<div class="rewards">Open positions <span class="${tone(open)}">${usd(open, true)}</span><span class="note">at today's prices, not in P&amp;L</span></div>` : ''}
       ${s.orders ? `<button class="rewards orders-toggle" data-orders="${key}">Resting orders: <span>${s.orders}</span>${s.orderList?.length ? ` · <span>${usd(s.orderList.reduce((t, o) => t + (o.cash ?? o.remaining * o.price), 0))}</span>` : ''} <i>${ui.orders[key] ? '▾' : '▸'}</i></button>
-        ${ui.orders[key] ? `<div class="orderlist">${(s.orderList || []).map(o => `<div class="row">${KBADGE}
+        ${ui.orders[key] ? `<div class="orderlist">${(s.orderList || []).map(o => `${ropen(o.url)}${KBADGE}
             <div class="t"><div class="a">${esc(o.title)}</div><div class="b">${o.action} <span class="oc ${o.side === 'Yes' ? 'yes' : 'no'}">${o.side}</span> · ${o.remaining.toLocaleString('en-US', { maximumFractionDigits: 1 })} at ${cents(o.price)} · ${ago(o.ts)}</div></div>
-            <div class="r"><div class="a">${usd(o.remaining * o.price)}</div></div></div>`).join('')}</div>` : ''}` : ''}
+            <div class="r"><div class="a">${usd(o.remaining * o.price)}</div></div>${rend(o.url)}`).join('')}</div>` : ''}` : ''}
       ${chart(series, key, realized)}
       <div class="sec"><div class="seg sm">
           <button data-view="positions" class="${ui.view === 'positions' ? 'on' : ''}">Positions</button>
