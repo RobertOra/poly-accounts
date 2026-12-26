@@ -95,7 +95,7 @@
   .orders-toggle i { font-style:normal; color:var(--faint); }
   .orderlist { padding-bottom:6px; }
   .cutnote { font-size:12px; color:var(--faint); text-align:center; padding:10px 14px 14px; }
-  .rows.scroll { max-height:400px; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
+  .rows.scroll { overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
   .rewards .note { font-weight:400; color:var(--faint); margin-left:6px; font-size:12px; }
   .mi.glyph { display:inline-flex; align-items:center; justify-content:center; color:var(--up); background:color-mix(in srgb, var(--up) 14%, transparent); }
   .up { color:var(--up); } .down { color:var(--down); }
@@ -482,6 +482,12 @@
   }
   const cutNote = (n, hidden, plus) => `<div class="cutnote">Showing the latest ${n}${hidden ? ' · ' + hidden.toLocaleString('en-US') + (plus ? '+' : '') + ' older not shown' : ' · older activity not shown'}</div>`;
   // A redraw replaces every card's HTML, which would send each expanded list back to the top. Remember them and put them back.
+  // An expanded list keeps the height of the collapsed one (its first n rows), so "Show more" adds scrolling, not card size.
+  const fitRows = (box, n, prop) => box.querySelectorAll('.rows.scroll').forEach(r => {
+    r.style[prop] = '';
+    const rows = [...r.children].filter(c => !c.classList.contains('cutnote'));
+    if (rows.length > n) r.style[prop] = Math.ceil(rows[n - 1].getBoundingClientRect().bottom - r.getBoundingClientRect().top + r.scrollTop) + 'px';
+  });
   const keepScroll = box => {
     const id = r => { const c = r.closest('[data-key],[data-ck]'); return c ? (c.dataset.key || c.dataset.ck) + '|' + r.dataset.v : ''; };
     const m = new Map();
@@ -705,6 +711,7 @@
     const t = document.createElement('template'); t.innerHTML = html.trim();
     const restoreRows = keepScroll(el.parentElement);
     el.replaceWith(t.content.firstElementChild);
+    fitRows(el.parentElement, ROWS, 'maxHeight');
     restoreRows();
   }
   const listEl = () => document.querySelector('.list');
@@ -749,6 +756,7 @@
       : `<div class="none"><h2>No accounts yet</h2>Tap <b>Add</b> at the top to add accounts by username, or paste the phone link from the Chrome extension:
           <textarea id="paste" rows="3" placeholder="https://robertora.github.io/poly-accounts/#…"></textarea>
           <button class="go" id="usepaste">Add accounts</button><div id="pasteerr" class="err"></div></div>`;
+    fitRows($('main'), ROWS, 'maxHeight');
     restoreRows();
     const l = listEl();
     if (l && isCarousel()) {
