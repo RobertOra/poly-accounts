@@ -480,7 +480,7 @@
     series.push([now, run]);
     return { realized, series, rewardsInRange, open };
   }
-  const cutNote = (n, hidden, plus) => `<div class="cutnote">Showing the latest ${n}${hidden ? ' · ' + hidden.toLocaleString('en-US') + (plus ? '+' : '') + ' older not shown' : ' · older activity not shown'}</div>`;
+  const cutNote = (n, hidden, plus) => `<div class="cutnote">Showing the latest ${n}${hidden ? ' · ' + (plus || hidden > 2000 ? '2,000+' : hidden.toLocaleString('en-US')) + ' older not shown' : ' · older activity not shown'}</div>`;
   // A redraw replaces every card's HTML, which would send each expanded list back to the top. Remember them and put them back.
   // An expanded list keeps the height of the collapsed one (its first n rows), so "Show more" adds scrolling, not card size.
   const fitRows = (box, n, prop) => box.querySelectorAll('.rows.scroll').forEach(r => {
