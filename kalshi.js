@@ -161,7 +161,7 @@ var KalshiClient = (() => {
       if (Math.abs(fees - paid) >= 0.005) closed.push({ ticker: p.ticker, pnl: -(fees - paid), ts: fallback });
     }
     return { n, nick: acct.nick, accountId: acct.id, cash, positions, orders: ordersRaw.length, orderList: orders, fills, settlements, closed,
-      fillsCut: fillsAll.length > fillsRaw.length, fillsFrom: fills.length ? fills[fills.length - 1].ts : 0 };   // fills beyond the newest 50 aren't loaded
+      fillsCut: fillsAll.length > fillsRaw.length, fillsHidden: fillsAll.length - fillsRaw.length, fillsCapped: fillsAll.length >= 2000, fillsFrom: fills.length ? fills[fills.length - 1].ts : 0 };   // fills beyond the newest 50 aren't loaded
   }
 
   // Liquidity incentive rewards: Kalshi pays them to the account (they land in Sub 0), naming the event.

@@ -146,7 +146,7 @@
 </div>
 <div class="updated" id="updated"></div>
 <main id="main"></main>
-<script src="kalshi.js?v=182edb96bc"></script>
+<script src="kalshi.js?v=d5a5e840b6"></script>
 <script src="polyorders.js?v=b93cca6216"></script>
 <script>
 { const f = window.fetch.bind(window); window.fetch = (u, o = {}) => f(u, { ...o, signal: o.signal || AbortSignal.timeout(15000) }); }
@@ -480,7 +480,7 @@
     series.push([now, run]);
     return { realized, series, rewardsInRange, open };
   }
-  const cutNote = n => `<div class="cutnote">Showing the latest ${n} · older activity not shown</div>`;
+  const cutNote = (n, hidden, plus) => `<div class="cutnote">Showing the latest ${n}${hidden ? ' · ' + hidden.toLocaleString('en-US') + (plus ? '+' : '') + ' older not shown' : ' · older activity not shown'}</div>`;
   const ropen = u => u ? `<a class="row" href="${esc(u)}" target="_blank" rel="noopener">` : '<div class="row">';
   const rend = u => u ? '</a>' : '</div>';
   const kPositionRow = p => `${ropen(p.url)}<span class="mi glyph" style="color:#fff;background:#0a9b6d;font-weight:700">K</span>
@@ -502,9 +502,10 @@
     const key = s.accountId + '-' + s.n, posValue = s.positions.reduce((t, p) => t + p.value, 0), { realized, series, rewardsInRange, open } = kalshiStats(s);
     seriesMap[key] = series;
     const rangeLabel = RANGES.find(r => r[0] === range)[1];
-    const acts = [...s.fills.map(f => ({ ...f, kind: 'fill' })), ...s.settlements.map(x => ({ ...x, kind: 'settle' })),
+    const actsAll = [...s.fills.map(f => ({ ...f, kind: 'fill' })), ...s.settlements.map(x => ({ ...x, kind: 'settle' })),
       ...(s.rewards || []).map(r => ({ kind: 'reward', ts: r[0], amount: r[1], event: r[2] }))].sort((x, y) => y.ts - x.ts)
-      .filter(x => !s.fillsCut || x.ts >= s.fillsFrom);
+      ;
+    const acts = actsAll.filter(x => !s.fillsCut || x.ts >= s.fillsFrom), actsHidden = (s.fillsHidden || 0) + actsAll.length - acts.length;
     return `<section class="col" data-ck="k:${s.accountId}:${s.n}">
       <div class="head"><span class="av" style="background:#0a9b6d">K</span>
         <div class="who"><div class="n">${esc(kName(s))}</div><div class="w">${esc(KalshiClient.subCaption(kAcctOf(s), s.n))}</div></div></div>
@@ -529,7 +530,7 @@
           : (acts.length > ROWS ? `<button class="more" data-moreact="${key}">${ui.moreAct[key] ? 'Show less' : 'Show more'}</button>` : '')}</div>
       <div class="rows${((ui.view === 'positions') ? ui.allPos[key] : ui.moreAct[key]) ? ' scroll' : ''}">${ui.view === 'positions'
         ? (s.positions.length ? (ui.allPos[key] ? s.positions : s.positions.slice(0, ROWS)).map(kPositionRow).join('') : '<div class="empty">No open positions.</div>')
-        : (acts.length ? (ui.moreAct[key] ? acts : acts.slice(0, ROWS)).map(kActivityRow).join('') + (ui.moreAct[key] && s.fillsCut ? cutNote(acts.length) : '') : '<div class="empty">No activity yet.</div>')}</div>
+        : (acts.length ? (ui.moreAct[key] ? acts : acts.slice(0, ROWS)).map(kActivityRow).join('') + (ui.moreAct[key] && s.fillsCut ? cutNote(acts.length, actsHidden, s.fillsCapped) : '') : '<div class="empty">No activity yet.</div>')}</div>
     </section>`;
   }
   // all cards in display order: Polymarket accounts, then Kalshi subaccounts
