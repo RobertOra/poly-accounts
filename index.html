@@ -427,7 +427,7 @@
         ${ui.view === 'positions'
           ? (pos.length > ROWS ? `<button class="more" data-allpos="${a.w}">${ui.allPos[a.w] ? 'Show less' : `Show all ${pos.length}`}</button>` : '')
           : (d.activity?.length > ROWS ? `<button class="more" data-moreact="${a.w}">${ui.moreAct[a.w] ? 'Show less' : 'Show more'}</button>` : '')}</div>
-      <div class="rows${((ui.view === 'positions') ? ui.allPos[a.w] : ui.moreAct[a.w]) ? ' scroll' : ''}">${ui.view === 'positions'
+      <div class="rows${((ui.view === 'positions') ? ui.allPos[a.w] : ui.moreAct[a.w]) ? ' scroll' : ''}" data-v="${ui.view}">${ui.view === 'positions'
         ? (d.positions ? (pos.length ? (ui.allPos[a.w] ? pos : pos.slice(0, ROWS)).map(positionRow).join('') : '<div class="empty">No open positions.</div>') : '<div class="empty">Loading…</div>')
         : (d.activity ? (d.activity.length ? (ui.moreAct[a.w] ? d.activity : d.activity.slice(0, ROWS)).map(activityRow).join('') + (ui.moreAct[a.w] && d.activity.length >= 40 ? cutNote(d.activity.length) : '') : '<div class="empty">No activity yet.</div>') : '<div class="empty">Loading…</div>')}</div>
     </section>`;
@@ -481,6 +481,13 @@
     return { realized, series, rewardsInRange, open };
   }
   const cutNote = (n, hidden, plus) => `<div class="cutnote">Showing the latest ${n}${hidden ? ' · ' + hidden.toLocaleString('en-US') + (plus ? '+' : '') + ' older not shown' : ' · older activity not shown'}</div>`;
+  // A redraw replaces every card's HTML, which would send each expanded list back to the top. Remember them and put them back.
+  const keepScroll = box => {
+    const id = r => { const c = r.closest('[data-key],[data-ck]'); return c ? (c.dataset.key || c.dataset.ck) + '|' + r.dataset.v : ''; };
+    const m = new Map();
+    box.querySelectorAll('.rows.scroll').forEach(r => { if (r.scrollTop) m.set(id(r), r.scrollTop); });
+    return () => box.querySelectorAll('.rows.scroll').forEach(r => { const v = m.get(id(r)); if (v) r.scrollTop = v; });
+  };
   const ropen = u => u ? `<a class="row" href="${esc(u)}" target="_blank" rel="noopener">` : '<div class="row">';
   const rend = u => u ? '</a>' : '</div>';
   const kPositionRow = p => `${ropen(p.url)}<span class="mi glyph" style="color:#fff;background:#0a9b6d;font-weight:700">K</span>
@@ -528,7 +535,7 @@
         ${ui.view === 'positions'
           ? (s.positions.length > ROWS ? `<button class="more" data-allpos="${key}">${ui.allPos[key] ? 'Show less' : `Show all ${s.positions.length}`}</button>` : '')
           : (acts.length > ROWS ? `<button class="more" data-moreact="${key}">${ui.moreAct[key] ? 'Show less' : 'Show more'}</button>` : '')}</div>
-      <div class="rows${((ui.view === 'positions') ? ui.allPos[key] : ui.moreAct[key]) ? ' scroll' : ''}">${ui.view === 'positions'
+      <div class="rows${((ui.view === 'positions') ? ui.allPos[key] : ui.moreAct[key]) ? ' scroll' : ''}" data-v="${ui.view}">${ui.view === 'positions'
         ? (s.positions.length ? (ui.allPos[key] ? s.positions : s.positions.slice(0, ROWS)).map(kPositionRow).join('') : '<div class="empty">No open positions.</div>')
         : (acts.length ? (ui.moreAct[key] ? acts : acts.slice(0, ROWS)).map(kActivityRow).join('') + (ui.moreAct[key] && s.fillsCut ? cutNote(acts.length, actsHidden, s.fillsCapped) : '') : '<div class="empty">No activity yet.</div>')}</div>
     </section>`;
@@ -696,7 +703,9 @@
     if (!el) return render();
     const html = ck === 'total' ? totalCard() : ck.startsWith('p:') ? card(accounts.find(a => 'p:' + a.w === ck)) : kalshiCard((kalshi.subs || []).find(x => `k:${x.accountId}:${x.n}` === ck));
     const t = document.createElement('template'); t.innerHTML = html.trim();
+    const restoreRows = keepScroll(el.parentElement);
     el.replaceWith(t.content.firstElementChild);
+    restoreRows();
   }
   const listEl = () => document.querySelector('.list');
   let jumping = false;
@@ -735,10 +744,12 @@
     $('tabs').style.display = ed.open ? 'none' : '';
     $('refresh').style.display = ed.open ? 'none' : '';
     if (ed.open) { $('updated').textContent = ''; $('main').innerHTML = editor(); return; }
+    const restoreRows = keepScroll($('main'));
     $('main').innerHTML = names.length ? `<div class="list">${shownItems().map(x => (x.type === 'total' ? totalCard() : x.type === 'pm' ? card(x.a) : kalshiCard(x.s))).join('')}</div>`
       : `<div class="none"><h2>No accounts yet</h2>Tap <b>Add</b> at the top to add accounts by username, or paste the phone link from the Chrome extension:
           <textarea id="paste" rows="3" placeholder="https://robertora.github.io/poly-accounts/#…"></textarea>
           <button class="go" id="usepaste">Add accounts</button><div id="pasteerr" class="err"></div></div>`;
+    restoreRows();
     const l = listEl();
     if (l && isCarousel()) {
       l.scrollLeft = active * l.clientWidth;               // re-rendering must not jump back to the first account
