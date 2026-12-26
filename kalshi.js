@@ -49,9 +49,19 @@ var KalshiClient = (() => {
     return 0;
   };
   const marketCache = new Map();
+  // A failed lookup (rate limit, relay hiccup) used to be cached as an empty market, which showed the raw ticker as the title.
+  // Now it retries with a pause and never caches a failure.
   const market = ticker => {
     if (!marketCache.has(ticker)) {
-      marketCache.set(ticker, get(null, `/trade-api/v2/markets/${encodeURIComponent(ticker)}`).then(j => j.market || {}).catch(() => ({})));
+      const p = (async () => {
+        for (let i = 0; i < 4; i++) {
+          try { return (await get(null, `/trade-api/v2/markets/${encodeURIComponent(ticker)}`)).market || {}; }
+          catch (e) { await new Promise(r => setTimeout(r, 400 * (i + 1) + Math.random() * 300)); }
+        }
+        marketCache.delete(ticker);
+        return {};
+      })();
+      marketCache.set(ticker, p);
       setTimeout(() => marketCache.delete(ticker), 60000);
     }
     return marketCache.get(ticker);
@@ -83,7 +93,7 @@ var KalshiClient = (() => {
     }))).filter(Boolean).sort((a, b) => b.value - a.value);
     const fillsRaw = fillsAll.slice(0, 50);   // newest first; enough for the activity list
     const titles = {}, urls = {};
-    await Promise.all([...new Set([...fillsRaw, ...setRaw, ...ordersRaw].map(x => x.ticker))].slice(0, 60).map(async t => { const m = await market(t); titles[t] = m.title || t; urls[t] = link(m); }));
+    await Promise.all([...new Set([...ordersRaw, ...fillsRaw, ...setRaw].map(x => x.ticker))].slice(0, 150).map(async t => { const m = await market(t); titles[t] = m.title || t; urls[t] = link(m); }));
     // Kalshi's "sell Yes" while holding no Yes is really "buy No" (outcome_side says which contracts you end up with).
     // Show orders by that outcome at its own price; only orders that open a position tie up cash.
     const orders = ordersRaw.map(o => {
