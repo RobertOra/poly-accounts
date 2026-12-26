@@ -518,7 +518,7 @@
     const actsAll = [...s.fills.map(f => ({ ...f, kind: 'fill' })), ...s.settlements.map(x => ({ ...x, kind: 'settle' })),
       ...(s.rewards || []).map(r => ({ kind: 'reward', ts: r[0], amount: r[1], event: r[2] }))].sort((x, y) => y.ts - x.ts)
       ;
-    const acts = actsAll.filter(x => !s.fillsCut || x.ts >= s.fillsFrom), actsHidden = (s.fillsHidden || 0) + actsAll.length - acts.length;
+    const acts = actsAll.slice(0, 50), actsHidden = (s.fillsHidden || 0) + actsAll.length - acts.length;   // the 50 newest of everything; the rest is counted, not listed
     return `<section class="col" data-ck="k:${s.accountId}:${s.n}">
       <div class="head"><span class="av" style="background:#0a9b6d">K</span>
         <div class="who"><div class="n">${esc(kName(s))}</div><div class="w">${esc(KalshiClient.subCaption(kAcctOf(s), s.n))}</div></div></div>
@@ -543,7 +543,7 @@
           : (acts.length > ROWS ? `<button class="more" data-moreact="${key}">${ui.moreAct[key] ? 'Show less' : 'Show more'}</button>` : '')}</div>
       <div class="rows${((ui.view === 'positions') ? ui.allPos[key] : ui.moreAct[key]) ? ' scroll' : ''}" data-v="${ui.view}">${ui.view === 'positions'
         ? (s.positions.length ? (ui.allPos[key] ? s.positions : s.positions.slice(0, ROWS)).map(kPositionRow).join('') : '<div class="empty">No open positions.</div>')
-        : (acts.length ? (ui.moreAct[key] ? acts : acts.slice(0, ROWS)).map(kActivityRow).join('') + (ui.moreAct[key] && s.fillsCut ? cutNote(acts.length, actsHidden, s.fillsCapped) : '') : '<div class="empty">No activity yet.</div>')}</div>
+        : (acts.length ? (ui.moreAct[key] ? acts : acts.slice(0, ROWS)).map(kActivityRow).join('') + (ui.moreAct[key] && actsHidden > 0 ? cutNote(acts.length, actsHidden, s.fillsCapped) : '') : '<div class="empty">No activity yet.</div>')}</div>
     </section>`;
   }
   // all cards in display order: Polymarket accounts, then Kalshi subaccounts
