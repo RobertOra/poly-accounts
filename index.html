@@ -399,10 +399,10 @@
     if (!d.orders?.length) return '';
     const cash = d.orders.reduce((t, o) => t + o.cash, 0);
     return `<button class="rewards orders-toggle" data-orders="${w}">Resting orders: <span>${d.orders.length}</span>${cash ? ` · <span>${usd(cash)}</span>` : ''} <i>${ui.orders[w] ? '▾' : '▸'}</i></button>
-      ${ui.orders[w] ? `<div class="orderlist">${d.orders.map(o => `<a class="row" href="https://polymarket.com/event/${esc(o.slug)}" target="_blank" rel="noopener">
+      ${ui.orders[w] ? `<div class="orderlist">${d.orders.slice(0, 20).map(o => `<a class="row" href="https://polymarket.com/event/${esc(o.slug)}" target="_blank" rel="noopener">
           ${o.icon ? `<img class="mi" src="${esc(o.icon)}" alt="" loading="lazy">` : '<span class="mi glyph" style="background:var(--chip)"></span>'}
           <div class="t"><div class="a">${esc(o.title)}</div><div class="b">${o.action} <span class="oc ${/^yes$/i.test(o.outcome) ? 'yes' : /^no$/i.test(o.outcome) ? 'no' : ''}">${esc(o.outcome)}</span> · ${o.remaining.toLocaleString('en-US', { maximumFractionDigits: 1 })} at ${cents(o.price)}${o.ts ? ' · ' + ago(o.ts) : ''}</div></div>
-          <div class="r"><div class="a">${usd(o.remaining * o.price)}</div></div></a>`).join('')}</div>` : ''}`;
+          <div class="r"><div class="a">${usd(o.remaining * o.price)}</div></div></a>`).join('')}${ordNote(d.orders.length - 20)}</div>` : ''}`;
   }
   function card(a) {
     const d = data[a.w] || {}, { change, series, rewardsInRange } = pnlStats(d.pnl, d.rewards), pos = d.positions || [];
@@ -494,6 +494,7 @@
     box.querySelectorAll('.rows.scroll').forEach(r => { if (r.scrollTop) m.set(id(r), r.scrollTop); });
     return () => box.querySelectorAll('.rows.scroll').forEach(r => { const v = m.get(id(r)); if (v) r.scrollTop = v; });
   };
+  const ordNote = (n, plus) => n > 0 ? `<div class="cutnote">${n.toLocaleString('en-US')}${plus ? '+' : ''} more not shown</div>` : '';
   const ropen = u => u ? `<a class="row" href="${esc(u)}" target="_blank" rel="noopener">` : '<div class="row">';
   const rend = u => u ? '</a>' : '</div>';
   const kPositionRow = p => `${ropen(p.url)}<span class="mi glyph" style="color:#fff;background:#0a9b6d;font-weight:700">K</span>
@@ -531,9 +532,9 @@
       ${s.rewards?.length ? `<div class="rewards">Rewards (${rangeLabel}) <span class="${tone(rewardsInRange)}">${usd(rewardsInRange, true)}</span><span class="note">included in P&amp;L</span></div>` : ''}
       ${s.positions.length ? `<div class="rewards">Open positions <span class="${tone(open)}">${usd(open, true)}</span><span class="note">at today's prices, not in P&amp;L</span></div>` : ''}
       ${s.orders ? `<button class="rewards orders-toggle" data-orders="${key}">Resting orders: <span>${s.orders}</span>${s.orderList?.length ? ` · <span>${usd(s.orderList.reduce((t, o) => t + (o.cash ?? o.remaining * o.price), 0))}</span>` : ''} <i>${ui.orders[key] ? '▾' : '▸'}</i></button>
-        ${ui.orders[key] ? `<div class="orderlist">${(s.orderList || []).map(o => `${ropen(o.url)}${KBADGE}
+        ${ui.orders[key] ? `<div class="orderlist">${(s.orderList || []).slice(0, 20).map(o => `${ropen(o.url)}${KBADGE}
             <div class="t"><div class="a">${esc(o.title)}</div><div class="b">${o.action} <span class="oc ${o.side === 'Yes' ? 'yes' : 'no'}">${o.side}</span> · ${o.remaining.toLocaleString('en-US', { maximumFractionDigits: 1 })} at ${cents(o.price)} · ${ago(o.ts)}</div></div>
-            <div class="r"><div class="a">${usd(o.remaining * o.price)}</div></div>${rend(o.url)}`).join('')}</div>` : ''}` : ''}
+            <div class="r"><div class="a">${usd(o.remaining * o.price)}</div></div>${rend(o.url)}`).join('')}${ordNote((s.orderList || []).length - 20, (s.orderList || []).length >= 400)}</div>` : ''}` : ''}
       ${chart(series, key, realized)}
       <div class="sec"><div class="seg sm">
           <button data-view="positions" class="${ui.view === 'positions' ? 'on' : ''}">Positions</button>
