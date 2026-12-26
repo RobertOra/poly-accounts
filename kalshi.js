@@ -52,7 +52,7 @@ var KalshiClient = (() => {
   // Market lookups go out a few at a time: a card can need 100+ of them, and firing them all at once got some refused (429),
   // which used to leave the raw ticker as the title. A failed lookup is retried and never cached.
   let busy = 0; const waiting = [];
-  const slot = async () => { if (busy >= 5) await new Promise(r => waiting.push(r)); busy++; };
+  const slot = async () => { if (busy >= 8) await new Promise(r => waiting.push(r)); busy++; };
   const free = () => { busy--; const n = waiting.shift(); if (n) n(); };
   const market = ticker => {
     if (!marketCache.has(ticker)) {
@@ -105,7 +105,7 @@ var KalshiClient = (() => {
     }))).filter(Boolean).sort((a, b) => b.value - a.value);
     const fillsRaw = fillsAll.slice(0, 50);   // newest first; enough for the activity list
     const titles = {}, urls = {};
-    await Promise.all([...new Set([...ordersRaw, ...fillsRaw, ...setRaw].map(x => x.ticker))].slice(0, 150).map(async t => { const m = await market(t); remember(t, m); const c = names[t] || {}; titles[t] = m.title || c.t || t; urls[t] = link(m) || (c.e ? link({ event_ticker: c.e }) : ''); }));
+    await Promise.all([...new Set([...ordersRaw, ...fillsRaw, ...setRaw].map(x => x.ticker))].slice(0, 150).map(async t => { let c = names[t]; if (!c) { const m = await market(t); remember(t, m); c = names[t] || {}; } titles[t] = c.t || t; urls[t] = c.e ? link({ event_ticker: c.e }) : ''; }));
     // Kalshi's "sell Yes" while holding no Yes is really "buy No" (outcome_side says which contracts you end up with).
     // Show orders by that outcome at its own price; only orders that open a position tie up cash.
     const orders = ordersRaw.map(o => {
