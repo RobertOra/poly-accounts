@@ -488,11 +488,20 @@
     const rows = [...r.children].filter(c => !c.classList.contains('cutnote'));
     if (rows.length > n) r.style[prop] = Math.ceil(rows[n - 1].getBoundingClientRect().bottom - r.getBoundingClientRect().top + r.scrollTop) + 'px';
   });
+  // The resting-orders dropdown scrolls the same way: its first n rows set its height, the rest scroll inside it.
+  const fitOrders = (box, n) => box.querySelectorAll('.orderlist').forEach(r => {
+    r.style.maxHeight = ''; r.style.overflowY = ''; r.style.overscrollBehavior = '';
+    const rows = [...r.children].filter(c => !c.classList.contains('cutnote'));
+    if (rows.length > n) {
+      r.style.maxHeight = Math.ceil(rows[n - 1].getBoundingClientRect().bottom - r.getBoundingClientRect().top + r.scrollTop) + 'px';
+      r.style.overflowY = 'auto'; r.style.overscrollBehavior = 'contain';
+    }
+  });
   const keepScroll = box => {
     const id = r => { const c = r.closest('[data-key],[data-ck]'); return c ? (c.dataset.key || c.dataset.ck) + '|' + r.dataset.v : ''; };
     const m = new Map();
-    box.querySelectorAll('.rows.scroll').forEach(r => { if (r.scrollTop) m.set(id(r), r.scrollTop); });
-    return () => box.querySelectorAll('.rows.scroll').forEach(r => { const v = m.get(id(r)); if (v) r.scrollTop = v; });
+    box.querySelectorAll('.rows.scroll, .orderlist').forEach(r => { if (r.scrollTop) m.set(id(r), r.scrollTop); });
+    return () => box.querySelectorAll('.rows.scroll, .orderlist').forEach(r => { const v = m.get(id(r)); if (v) r.scrollTop = v; });
   };
   const ordNote = (n, plus) => n > 0 ? `<div class="cutnote">${n.toLocaleString('en-US')}${plus ? '+' : ''} more not shown</div>` : '';
   const ropen = u => u ? `<a class="row" href="${esc(u)}" target="_blank" rel="noopener">` : '<div class="row">';
@@ -712,6 +721,7 @@
     const t = document.createElement('template'); t.innerHTML = html.trim();
     const restoreRows = keepScroll(el.parentElement);
     el.replaceWith(t.content.firstElementChild);
+    fitOrders(el.parentElement, ROWS);
     fitRows(el.parentElement, ROWS, 'maxHeight');
     restoreRows();
   }
@@ -757,6 +767,7 @@
       : `<div class="none"><h2>No accounts yet</h2>Tap <b>Add</b> at the top to add accounts by username, or paste the phone link from the Chrome extension:
           <textarea id="paste" rows="3" placeholder="https://robertora.github.io/poly-accounts/#…"></textarea>
           <button class="go" id="usepaste">Add accounts</button><div id="pasteerr" class="err"></div></div>`;
+    fitOrders($('main'), ROWS);
     fitRows($('main'), ROWS, 'maxHeight');
     restoreRows();
     const l = listEl();
