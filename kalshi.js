@@ -49,14 +49,19 @@ var KalshiClient = (() => {
     return 0;
   };
   const marketCache = new Map();
-  // A failed lookup (rate limit, relay hiccup) used to be cached as an empty market, which showed the raw ticker as the title.
-  // Now it retries with a pause and never caches a failure.
+  // Market lookups go out a few at a time: a card can need 100+ of them, and firing them all at once got some refused (429),
+  // which used to leave the raw ticker as the title. A failed lookup is retried and never cached.
+  let busy = 0; const waiting = [];
+  const slot = async () => { if (busy >= 5) await new Promise(r => waiting.push(r)); busy++; };
+  const free = () => { busy--; const n = waiting.shift(); if (n) n(); };
   const market = ticker => {
     if (!marketCache.has(ticker)) {
       const p = (async () => {
-        for (let i = 0; i < 4; i++) {
+        for (let i = 0; i < 6; i++) {
+          await slot();
           try { return (await get(null, `/trade-api/v2/markets/${encodeURIComponent(ticker)}`)).market || {}; }
-          catch (e) { await new Promise(r => setTimeout(r, 400 * (i + 1) + Math.random() * 300)); }
+          catch (e) { await new Promise(r => setTimeout(r, 500 * (i + 1) + Math.random() * 400)); }
+          finally { free(); }
         }
         marketCache.delete(ticker);
         return {};
@@ -65,6 +70,13 @@ var KalshiClient = (() => {
       setTimeout(() => marketCache.delete(ticker), 60000);
     }
     return marketCache.get(ticker);
+  };
+  // Names never change, so remember them on this device: a lookup that fails later still shows the real name.
+  const names = (() => { try { return JSON.parse(localStorage.getItem('kalshiNames') || '{}'); } catch { return {}; } })();
+  const remember = (t, m) => {
+    if (!m.title || names[t]?.t === m.title) return;
+    names[t] = { t: m.title, e: m.event_ticker || '' };
+    try { const k = Object.keys(names); if (k.length > 1500) k.slice(0, k.length - 1500).forEach(x => delete names[x]); localStorage.setItem('kalshiNames', JSON.stringify(names)); } catch {}
   };
   // kalshi.com/events/<EVENT_TICKER> redirects to the full market page (checked in Chrome).
   const link = m => (m && m.event_ticker ? `https://kalshi.com/events/${encodeURIComponent(m.event_ticker)}` : '');
@@ -84,16 +96,16 @@ var KalshiClient = (() => {
     const positions = (await Promise.all(posRaw.map(async p => {
       const count = num(p, ['position_fp', 'position']);
       if (!count) return null;
-      const m = await market(p.ticker);
+      const m = await market(p.ticker); remember(p.ticker, m);
       const side = count > 0 ? 'Yes' : 'No', shares = Math.abs(count);
       const yp = yesPrice(m), price = side === 'Yes' ? yp : 1 - yp;
       const cost = num(p, ['market_exposure_dollars'], ['market_exposure']), value = shares * price;
-      return { ticker: p.ticker, url: link(m), title: m.title || p.ticker, subtitle: side === 'Yes' ? (m.yes_sub_title || '') : (m.no_sub_title || ''),
+      return { ticker: p.ticker, url: link(m), title: m.title || names[p.ticker]?.t || p.ticker, subtitle: side === 'Yes' ? (m.yes_sub_title || '') : (m.no_sub_title || ''),
         side, shares, avg: shares ? cost / shares : null, price, value, cost, pnl: value - cost, pct: cost ? ((value - cost) / cost) * 100 : null };
     }))).filter(Boolean).sort((a, b) => b.value - a.value);
     const fillsRaw = fillsAll.slice(0, 50);   // newest first; enough for the activity list
     const titles = {}, urls = {};
-    await Promise.all([...new Set([...ordersRaw, ...fillsRaw, ...setRaw].map(x => x.ticker))].slice(0, 150).map(async t => { const m = await market(t); titles[t] = m.title || t; urls[t] = link(m); }));
+    await Promise.all([...new Set([...ordersRaw, ...fillsRaw, ...setRaw].map(x => x.ticker))].slice(0, 150).map(async t => { const m = await market(t); remember(t, m); const c = names[t] || {}; titles[t] = m.title || c.t || t; urls[t] = link(m) || (c.e ? link({ event_ticker: c.e }) : ''); }));
     // Kalshi's "sell Yes" while holding no Yes is really "buy No" (outcome_side says which contracts you end up with).
     // Show orders by that outcome at its own price; only orders that open a position tie up cash.
     const orders = ordersRaw.map(o => {
