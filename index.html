@@ -281,6 +281,7 @@
   }
 
   // ---- data ----
+  const ordersBusy = {};
   const data = {}, ui = { allPos: {}, moreAct: {}, orders: {}, view: store.get('view', 'positions') };
   let updatedAt = 0;
   async function loadAccount(w) {
@@ -288,14 +289,6 @@
     const res = await Promise.allSettled([get(`/value?user=${w}`), get(`/user-pnl?user=${w}&interval=all`), loadPositions(w),   // every range is cut from the all-time history (pnlStats)
       get(`/activity?user=${w}&limit=${ui.moreAct[w] ? 40 : ROWS + 1}`), getCash(w), loadRewards(w)]);
     const [value, pnl, positions, activity, cash, rewards] = res;
-    // resting orders: only for accounts whose read-only key came over in a link from the extension
-    if (polyKeys[w]) {
-      try { d.orders = await PolyOrders.load(polyKeys[w], w); d.ordersErr = null; }
-      catch (e) {
-        if (e.auth) { d.orders = null; d.ordersErr = 'Resting orders: key not accepted. Copy a fresh link with keys from the extension.'; delete polyKeys[w]; savePolyKeys(); }
-        else d.ordersErr = "Resting orders didn't load; it will retry.";
-      }
-    } else { d.orders = null; d.ordersErr = null; }
     if (rewards.status === 'fulfilled') d.rewards = rewards.value;
     if (value.status === 'fulfilled') d.value = value.value?.value;
     if (pnl.status === 'fulfilled') d.pnl = pnl.value?.points || [];
@@ -303,6 +296,18 @@
     if (activity.status === 'fulfilled') d.activity = activity.value || [];
     if (cash.status === 'fulfilled') d.cash = cash.value;
     d.error = res.some(x => x.status === 'rejected') ? "Some data didn't load; it will retry." : null;
+    // Resting orders (only for accounts whose read-only key came over in a link from the extension) load on their own,
+    // so an account with thousands of them can't hold the rest of its card back.
+    if (!polyKeys[w]) { d.orders = null; d.ordersErr = null; }
+    else if (!ordersBusy[w]) {
+      ordersBusy[w] = true;
+      Promise.race([PolyOrders.load(polyKeys[w], w), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 60000))])
+        .then(v => { d.orders = v; d.ordersErr = null; }, e => {
+          if (e?.auth) { d.orders = null; d.ordersErr = 'Resting orders: key not accepted. Copy a fresh link with keys from the extension.'; delete polyKeys[w]; savePolyKeys(); }
+          else d.ordersErr = "Resting orders didn't load; it will retry.";
+        })
+        .finally(() => { ordersBusy[w] = false; renderCard('p:' + w); });
+    }
   }
   const kalshi = { subs: null, error: null, byAcct: {} };
   async function loadKalshi() {
