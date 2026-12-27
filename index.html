@@ -719,10 +719,11 @@
     if (!el) return render();
     const html = ck === 'total' ? totalCard() : ck.startsWith('p:') ? card(accounts.find(a => 'p:' + a.w === ck)) : kalshiCard((kalshi.subs || []).find(x => `k:${x.accountId}:${x.n}` === ck));
     const t = document.createElement('template'); t.innerHTML = html.trim();
-    const restoreRows = keepScroll(el.parentElement);
+    const box = el.parentElement;   // el is detached once replaced, so grab its parent first
+    const restoreRows = keepScroll(box);
     el.replaceWith(t.content.firstElementChild);
-    fitOrders(el.parentElement, ROWS);
-    fitRows(el.parentElement, ROWS, 'maxHeight');
+    fitOrders(box, ROWS);
+    fitRows(box, ROWS, 'maxHeight');
     restoreRows();
   }
   const listEl = () => document.querySelector('.list');
