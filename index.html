@@ -147,7 +147,7 @@
 <div class="updated" id="updated"></div>
 <main id="main"></main>
 <script src="kalshi.js?v=ddc90626d1"></script>
-<script src="polyorders.js?v=8faa7f9930"></script>
+<script src="polyorders.js?v=90aa1ae692"></script>
 <script>
 { const f = window.fetch.bind(window); window.fetch = (u, o = {}) => f(u, { ...o, signal: o.signal || AbortSignal.timeout(15000) }); }
 </script>
@@ -402,12 +402,12 @@
   function pmOrders(w, d) {
     if (d.ordersErr && !d.orders) return `<div class="err">${esc(d.ordersErr)}</div>`;
     if (!d.orders?.length) return '';
-    const cash = d.orders.reduce((t, o) => t + o.cash, 0);
-    return `<button class="rewards orders-toggle" data-orders="${w}">Resting orders: <span>${d.orders.length}</span>${cash ? ` · <span>${usd(cash)}</span>` : ''} <i>${ui.orders[w] ? '▾' : '▸'}</i></button>
+    const cash = d.orders.totalCash ?? d.orders.reduce((t, o) => t + o.cash, 0), count = d.orders.total ?? d.orders.length;
+    return `<button class="rewards orders-toggle" data-orders="${w}">Resting orders: <span>${count.toLocaleString('en-US')}${d.orders.capped ? '+' : ''}</span>${cash ? ` · <span>${usd(cash)}</span>` : ''} <i>${ui.orders[w] ? '▾' : '▸'}</i></button>
       ${ui.orders[w] ? `<div class="orderlist">${d.orders.slice(0, 20).map(o => `<a class="row" href="https://polymarket.com/event/${esc(o.slug)}" target="_blank" rel="noopener">
           ${o.icon ? `<img class="mi" src="${esc(o.icon)}" alt="" loading="lazy">` : '<span class="mi glyph" style="background:var(--chip)"></span>'}
           <div class="t"><div class="a">${esc(o.title)}</div><div class="b">${o.action} <span class="oc ${/^yes$/i.test(o.outcome) ? 'yes' : /^no$/i.test(o.outcome) ? 'no' : ''}">${esc(o.outcome)}</span> · ${o.remaining.toLocaleString('en-US', { maximumFractionDigits: 1 })} at ${cents(o.price)}${o.ts ? ' · ' + ago(o.ts) : ''}</div></div>
-          <div class="r"><div class="a">${usd(o.remaining * o.price)}</div></div></a>`).join('')}${ordNote(d.orders.length - 20)}</div>` : ''}`;
+          <div class="r"><div class="a">${usd(o.remaining * o.price)}</div></div></a>`).join('')}${ordNote(count - d.orders.length, d.orders.capped)}</div>` : ''}`;
   }
   function card(a) {
     const d = data[a.w] || {}, { change, series, rewardsInRange } = pnlStats(d.pnl, d.rewards), pos = d.positions || [];

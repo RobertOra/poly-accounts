@@ -1,7 +1,7 @@
 // Polymarket resting orders, read with a READ-ONLY key (it can't place or cancel orders).
 // Shared by the poly-accounts phone page and the Chrome extension's accounts page (keep the two copies identical).
 // A key record, stored per Polymarket wallet: { base: the account's login address, key: the read-only key }.
-// load(record, wallet) -> [{ title, icon, slug, action, outcome, price, remaining, cash, ts }], newest first.
+// load(record, wallet) -> the 20 newest orders [{ title, icon, slug, action, outcome, price, remaining, cash, ts }], newest first, plus .total / .totalCash / .capped.
 var PolyOrders = (() => {
   const CLOB = 'https://clob.polymarket.com', GAMMA = 'https://gamma-api.polymarket.com';
   const markets = new Map();   // condition id -> { title, icon, slug }
@@ -24,27 +24,40 @@ var PolyOrders = (() => {
     return (Date.parse(t) || 0) / 1000;
   };
 
+  // Walks every page (about 500 orders each) but keeps only a running total (count and cash tied up) and the 20 newest orders.
+  // An account can have 10,000+ resting orders: listing and naming them all would be slow and useless.
+  // Result: the 20 newest, newest first, with .total (all orders), .totalCash (cash tied up by buy orders) and .capped (stopped early).
+  const KEEP = 20, MAX_PAGES = 60;
   async function load(rec, wallet) {
-    const all = [];
-    let cursor = '';
-    for (let i = 0; i < 20; i++) {                  // keep paging until the cursor is empty, even past empty pages
+    const me = wallet ? wallet.toLowerCase() : '';
+    let top = [], total = 0, totalCash = 0, cursor = '', capped = false;
+    for (let i = 0; ; i++) {                          // keep paging until the cursor is empty, even past empty pages
+      if (i >= MAX_PAGES) { capped = true; break; }
       const r = await fetch(`${CLOB}/data/wallet-open-orders${cursor ? '?cursor=' + encodeURIComponent(cursor) : ''}`,
         { headers: { POLY_READONLY_API_KEY: rec.key, POLY_ADDRESS: rec.base }, cache: 'no-store', signal: AbortSignal.timeout(20000) });
       if (r.status === 401 || r.status === 403) { const e = new Error('key not accepted'); e.auth = true; throw e; }
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const j = await r.json();
-      all.push(...(j.data || []));
+      for (const o of j.data || []) {
+        if (me && String(o.maker_address).toLowerCase() !== me) continue;
+        const remaining = Math.max(0, (+o.original_size || 0) - (+o.size_matched || 0));
+        total++;
+        if (o.side === 'BUY') totalCash += remaining * (+o.price || 0);   // only buy orders tie up cash
+        top.push({ o, ts: toSec(o.created_at) });
+      }
+      top.sort((a, b) => b.ts - a.ts); top = top.slice(0, KEEP);
       cursor = j.next_cursor || '';
       if (!cursor || cursor === 'LTE=') break;
     }
-    const mine = wallet ? all.filter(o => String(o.maker_address).toLowerCase() === wallet.toLowerCase()) : all;
-    await lookup([...new Set(mine.map(o => o.market))]);
-    return mine.map(o => {
+    await lookup([...new Set(top.map(x => x.o.market))]);
+    const rows = top.map(({ o, ts }) => {
       const m = markets.get(o.market) || {};
       const price = +o.price || 0, remaining = Math.max(0, (+o.original_size || 0) - (+o.size_matched || 0)), buy = o.side === 'BUY';
       return { title: m.title || 'Polymarket market', icon: m.icon || '', slug: m.slug || '', action: buy ? 'Buy' : 'Sell', outcome: o.outcome || '',
-        price, remaining, cash: buy ? remaining * price : 0, ts: toSec(o.created_at) };   // only buy orders tie up cash
-    }).sort((a, b) => b.ts - a.ts);
+        price, remaining, cash: buy ? remaining * price : 0, ts };
+    });
+    rows.total = total; rows.totalCash = totalCash; rows.capped = capped;
+    return rows;
   }
 
   // links: [[wallet, base, key], ...] as base64url JSON
