@@ -23,7 +23,7 @@ var KalshiClient = (() => {
       headers['KALSHI-ACCESS-TIMESTAMP'] = ts;
       headers['KALSHI-ACCESS-SIGNATURE'] = btoa(String.fromCharCode(...new Uint8Array(sig)));
     }
-    const r = await fetch(RELAY + path + query, { headers, cache: 'no-store' });
+    const r = await fetch(RELAY + path + query, { headers, cache: 'no-store', signal: AbortSignal.timeout(20000) });   // a hung request must not stall the whole page
     if (r.status === 401) throw Object.assign(new Error('Kalshi did not accept this API key'), { auth: true });
     if (!r.ok) throw new Error(`Kalshi ${r.status}`);
     return r.json();

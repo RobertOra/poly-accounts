@@ -11,7 +11,7 @@ var PolyOrders = (() => {
     for (let i = 0; i < need.length; i += 20) {
       const part = need.slice(i, i + 20);
       try {
-        const r = await fetch(`${GAMMA}/markets?limit=${part.length}&${part.map(c => 'condition_ids=' + c).join('&')}`);
+        const r = await fetch(`${GAMMA}/markets?limit=${part.length}&${part.map(c => 'condition_ids=' + c).join('&')}`, { signal: AbortSignal.timeout(20000) });
         if (r.ok) for (const m of await r.json()) markets.set(m.conditionId, { title: m.question, icon: m.icon || m.image || '', slug: m.events?.[0]?.slug || m.slug || '' });
       } catch {}
     }
@@ -29,7 +29,7 @@ var PolyOrders = (() => {
     let cursor = '';
     for (let i = 0; i < 20; i++) {                  // keep paging until the cursor is empty, even past empty pages
       const r = await fetch(`${CLOB}/data/wallet-open-orders${cursor ? '?cursor=' + encodeURIComponent(cursor) : ''}`,
-        { headers: { POLY_READONLY_API_KEY: rec.key, POLY_ADDRESS: rec.base }, cache: 'no-store' });
+        { headers: { POLY_READONLY_API_KEY: rec.key, POLY_ADDRESS: rec.base }, cache: 'no-store', signal: AbortSignal.timeout(20000) });
       if (r.status === 401 || r.status === 403) { const e = new Error('key not accepted'); e.auth = true; throw e; }
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const j = await r.json();
