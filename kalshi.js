@@ -167,6 +167,9 @@ var KalshiClient = (() => {
       if (Math.abs(fees - paid) >= 0.005) closed.push({ ticker: p.ticker, pnl: -(fees - paid), ts: fallback });
     }
     return { n, nick: acct.nick, accountId: acct.id, cash, positions, orders: ordersRaw.length, orderList: orders, fills, settlements, closed,
+      // every fill as [time, dollars traded] (count x the price of the contract that traded): feeds the card's Volume and trades line
+      fillPts: fillsAll.map(f => { const no = (f.side || 'yes').toLowerCase() === 'no'; return [parseTime(f.created_time), num(f, ['count_fp', 'count']) * (no ? num(f, ['no_price_dollars'], ['no_price']) : num(f, ['yes_price_dollars'], ['yes_price']))]; }),
+      fillsOldest: fillsAll.length ? parseTime(fillsAll[fillsAll.length - 1].created_time) : 0,
       fillsCut: fillsAll.length > fillsRaw.length, fillsHidden: fillsAll.length - fillsRaw.length, fillsCapped: fillsAll.length >= 2000, fillsFrom: fills.length ? fills[fills.length - 1].ts : 0 };   // fills beyond the newest 50 aren't loaded
   }
 

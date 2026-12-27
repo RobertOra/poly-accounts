@@ -146,7 +146,7 @@
 </div>
 <div class="updated" id="updated"></div>
 <main id="main"></main>
-<script src="kalshi.js?v=ddc90626d1"></script>
+<script src="kalshi.js?v=995345ff16"></script>
 <script src="polyorders.js?v=90aa1ae692"></script>
 <script>
 { const f = window.fetch.bind(window); window.fetch = (u, o = {}) => f(u, { ...o, signal: o.signal || AbortSignal.timeout(15000) }); }
@@ -468,6 +468,16 @@
   const hiddenCount = () => accounts.filter(a => a.h).length + kAccts.reduce((t, k) => t + (k.hiddenSubs?.length || 0), 0);   // accounts only (not the total)
   const kName = s => KalshiClient.subLabel(kAccts.find(k => k.id === s.accountId), s.n);
   const KBADGE = '<span class="mi glyph" style="color:#fff;background:#0a9b6d;font-weight:700">K</span>';
+  // Volume and number of trades (fills) within the selected range. An account with 2,000+ fills only has its newest 2,000 loaded, so a
+  // range reaching back past the oldest one is "at least" (shown with a +).
+  const tradeStats = s => {
+    if (!s.fillPts?.length) return null;
+    const since = range === 'all' ? 0 : Date.now() / 1000 - RANGE_SECS[range];
+    let volume = 0, trades = 0;
+    for (const [t, u] of s.fillPts) if (t >= since) { volume += u; trades++; }
+    return { volume, trades, partial: !!s.fillsCapped && s.fillsOldest > since };
+  };
+  const tradesLine = (s, rangeLabel) => { const v = tradeStats(s); return v ? `<div class="rewards">Volume (${rangeLabel}) <span>${usd(v.volume)}${v.partial ? '+' : ''}</span><span class="note">${v.trades.toLocaleString('en-US')}${v.partial ? '+' : ''} trade${v.trades === 1 && !v.partial ? '' : 's'}</span></div>` : ''; };
   function kalshiStats(s) {
     const since = range === 'all' ? 0 : Date.now() / 1000 - RANGE_SECS[range];
     const sets = [...s.settlements.map(x => ({ ts: x.ts, pnl: x.pnl })), ...(s.closed || []).map(x => ({ ts: x.ts, pnl: x.pnl })), ...(s.rewards || []).map(r => ({ ts: r[0], pnl: r[1] }))].sort((x, y) => x.ts - y.ts);
@@ -544,6 +554,7 @@
         <div class="stat"><div class="k">Open positions</div><div class="v">${s.positions.length}</div></div>
       </div>
       ${s.rewards?.length ? `<div class="rewards">Rewards (${rangeLabel}) <span class="${tone(rewardsInRange)}">${usd(rewardsInRange, true)}</span><span class="note">included in P&amp;L</span></div>` : ''}
+      ${tradesLine(s, rangeLabel)}
       ${s.positions.length ? `<div class="rewards">Open positions <span class="${tone(open)}">${usd(open, true)}</span><span class="note">at today's prices, not in P&amp;L</span></div>` : ''}
       ${s.orders ? `<button class="rewards orders-toggle" data-orders="${key}">Resting orders: <span>${s.orders}</span>${s.orderList?.length ? ` · <span>${usd(s.orderList.reduce((t, o) => t + (o.cash ?? o.remaining * o.price), 0))}</span>` : ''} <i>${ui.orders[key] ? '▾' : '▸'}</i></button>
         ${ui.orders[key] ? `<div class="orderlist">${(s.orderList || []).slice(0, 20).map(o => `${ropen(o.url)}${KBADGE}
