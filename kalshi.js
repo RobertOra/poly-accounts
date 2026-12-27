@@ -105,7 +105,13 @@ var KalshiClient = (() => {
     }))).filter(Boolean).sort((a, b) => b.value - a.value);
     const fillsRaw = fillsAll.slice(0, 50);   // newest first; enough for the activity list
     const titles = {}, urls = {};
-    await Promise.all([...new Set([...ordersRaw, ...fillsRaw, ...setRaw].map(x => x.ticker))].slice(0, 150).map(async t => { let c = names[t]; if (!c) { const m = await market(t); remember(t, m); c = names[t] || {}; } titles[t] = c.t || t; urls[t] = c.e ? link({ event_ticker: c.e }) : ''; }));
+    // Wait at most 4 s for names: the rest keep loading in the background and show on the next refresh, so names never hold up the page.
+    const nameJobs = [...new Set([...ordersRaw, ...fillsRaw, ...setRaw].map(x => x.ticker))].slice(0, 150).map(async t => {
+      let c = names[t];
+      if (!c) { const m = await market(t); remember(t, m); c = names[t] || {}; }
+      titles[t] = c.t || t; urls[t] = c.e ? link({ event_ticker: c.e }) : '';
+    });
+    await Promise.race([new Promise(r => setTimeout(r, 4000)), Promise.all(nameJobs)]);
     // Kalshi's "sell Yes" while holding no Yes is really "buy No" (outcome_side says which contracts you end up with).
     // Show orders by that outcome at its own price; only orders that open a position tie up cash.
     const orders = ordersRaw.map(o => {
