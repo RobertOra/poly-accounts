@@ -227,7 +227,7 @@
   const pmInOrder = () => { try { return allItems().filter(x => x.type === 'pm').map(x => x.a); } catch { return accounts; } };
   const linkPolyKeys = () => Object.fromEntries(Object.entries(polyKeys).filter(([w]) => accounts.some(a => a.w === w)));
   const hasKeys = () => kAccts.length > 0 || Object.keys(linkPolyKeys()).length > 0;
-  const shareLink = withKeys => location.origin + location.pathname + '#' + pmInOrder().map(a => a.u || a.w).join(',')
+  const shareLink = withKeys => location.origin + location.pathname + '#' + pmInOrder().map(a => a.w).join(',')
     + (withKeys && kAccts.length ? '&kalshi=' + KalshiClient.toLink(kAccts) : '')
     + (withKeys && Object.keys(linkPolyKeys()).length ? '&poly=' + PolyOrders.toLink(linkPolyKeys()) : '')
     + '&view=' + KalshiClient.toView({ hidden: accounts.filter(a => a.h).map(a => a.w), totalHidden,
@@ -248,7 +248,7 @@
   // at startup, only a link not applied before: reopening a bookmark must not undo changes made here since
   const applyNewView = () => { if (linkView !== store.get('importedView', '')) applyView(linkView); };
   function syncUrl() {
-    const names = pmInOrder().map(a => a.u || a.w).join(',');
+    const names = pmInOrder().map(a => a.w).join(',');   // wallet addresses: no name search needed to reopen
     const target = location.pathname + (names ? '#' + names : '');   // keys (Kalshi, Polymarket read-only) never stay in the address bar
     if (location.pathname + location.hash !== target) history.replaceState(null, '', target);
     store.set('importedFrom', names);   // same string as the address, so reopening it isn't treated as a new link
