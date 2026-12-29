@@ -650,9 +650,15 @@
     }
     const name = q.replace(/^https?:\/\/(www\.)?polymarket\.com\//i, '').replace(/^@/, '').split(/[/?#]/)[0].trim();
     if (!name) return { list: [] };
-    const r = await fetch(`${GAMMA}/public-search?q=${encodeURIComponent(name)}&search_profiles=true&limit_per_type=6`);
-    const profiles = ((r.ok ? await r.json() : {}).profiles || []).filter(p => p.proxyWallet);
-    profiles.sort((a, b) => ((b.name || '').toLowerCase() === name.toLowerCase()) - ((a.name || '').toLowerCase() === name.toLowerCase()));
+    const search = async (text, limit) => {
+      const r = await fetch(`${GAMMA}/public-search?q=${encodeURIComponent(text)}&search_profiles=true&limit_per_type=${limit}`);
+      return ((r.ok ? await r.json() : {}).profiles || []).filter(p => p.proxyWallet);
+    };
+    const exact = p => (p.name || '').toLowerCase() === name.toLowerCase();
+    let profiles = await search(name, 6);
+    // Polymarket's search can return nothing for a full username that exists ("neversolvent"), yet find it without the last letter
+    if (!profiles.some(exact) && name.length > 3) profiles = [...(await search(name.slice(0, -1), 20)).filter(exact), ...profiles];
+    profiles.sort((a, b) => exact(b) - exact(a));
     return { list: profiles.map(p => ({ w: p.proxyWallet.toLowerCase(), n: p.name || p.pseudonym, u: p.name || undefined, i: p.profileImage || undefined })) };
   }
   // Import a whole poly-accounts link pasted into Edit: its Polymarket accounts (readable names or #import=) and any Kalshi keys.
