@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<link rel="preconnect" href="https://kalshi-accounts.robu-ora.workers.dev" crossorigin>   <!-- connect while the page's code is still loading -->
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -146,7 +147,7 @@
 </div>
 <div class="updated" id="updated"></div>
 <main id="main"></main>
-<script src="kalshi.js?v=ae5e87403f"></script>
+<script src="kalshi.js?v=bdb0b5c125"></script>
 <script src="polyorders.js?v=f4def7964c"></script>
 <script>
 { const f = window.fetch.bind(window); window.fetch = (u, o = {}) => f(u, { ...o, signal: o.signal || AbortSignal.timeout(15000) }); }

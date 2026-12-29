@@ -373,8 +373,8 @@ var KalshiClient = (() => {
     if (min >= 6) return `Kalshi data is ${min} min old: updates have stopped${state.error ? ' (' + state.error + ')' : ''}`;
     if (state.error) return state.error;
     if (state.pending) return 'Preparing Kalshi data, about 2 minutes the first time';
-    if (!state.asOf) return state.running ? 'Loading Kalshi…' : orders ? 'Resting orders can be up to 5 min old' : '';
-    return orders ? 'Kalshi and resting orders can be up to 5 min old' : 'Kalshi data can be up to 5 min old';
+    if (!state.asOf && state.running) return 'Loading Kalshi…';
+    return state.asOf || orders ? 'Data can be up to 5 min old' : '';
   };
 
   // validate a pasted key before saving it: must parse and be accepted by Kalshi; this also starts its updates
