@@ -146,7 +146,7 @@
 </div>
 <div class="updated" id="updated"></div>
 <main id="main"></main>
-<script src="kalshi.js?v=ec2cc5c8c0"></script>
+<script src="kalshi.js?v=d7fb2aabdd"></script>
 <script src="polyorders.js?v=90aa1ae692"></script>
 <script>
 { const f = window.fetch.bind(window); window.fetch = (u, o = {}) => f(u, { ...o, signal: o.signal || AbortSignal.timeout(15000) }); }
@@ -210,16 +210,18 @@
   const pmInOrder = () => { try { return allItems().filter(x => x.type === 'pm').map(x => x.a); } catch { return accounts; } };
   const linkPolyKeys = () => Object.fromEntries(Object.entries(polyKeys).filter(([w]) => accounts.some(a => a.w === w)));
   const hasKeys = () => kAccts.length > 0 || Object.keys(linkPolyKeys()).length > 0;
-  const unitHidden = u => {
-    if (u === 'total') return totalHidden;
-    if (u.startsWith('p:')) return !!accounts.find(a => a.w === u.slice(2))?.h;
-    return KalshiClient.groupHidden(kAccts.find(k => k.id === u.slice(2)), kalshi.subs || []);
+  const keyHidden = key => {
+    if (key === 'total') return totalHidden;
+    if (key.startsWith('p:')) return !!accounts.find(a => a.w === key.slice(2))?.h;
+    const [type, id, n] = key.split(':'), acct = kAccts.find(k => k.id === id);
+    return type === 'g' ? KalshiClient.groupHidden(acct, kalshi.subs || []) : KalshiClient.isHidden(acct, +n);
   };
+  const loaded = id => !!kalshi.loadedAt && (kalshi.subs || []).some(s => s.accountId === id);
   const shareLink = withKeys => {
-    const all = [...accounts.map(a => 'p:' + a.w), ...(withKeys ? kAccts.map(k => 'g:' + k.id) : [])];
+    const all = [...accounts.map(a => 'p:' + a.w), ...(withKeys ? kAccts.flatMap(a => KalshiClient.acctKeys(a, kalshi.subs || [], cardOrder, loaded(a.id))) : [])];
     if (all.length >= 2 || totalHidden) all.unshift('total');
     return location.origin + location.pathname
-      + '#' + KalshiClient.toList(KalshiClient.sortUnits(all, cardOrder), unitHidden, kAccts, KalshiClient.linkName)
+      + '#' + KalshiClient.toList(KalshiClient.sortKeys(all, cardOrder), keyHidden, kAccts, KalshiClient.linkName, loaded)
       + (withKeys && kAccts.length ? '&kalshi=' + KalshiClient.toLink(kAccts) : '')
       + (withKeys && Object.keys(linkPolyKeys()).length ? '&poly=' + PolyOrders.toLink(linkPolyKeys()) : '');
   };
@@ -240,7 +242,7 @@
       } else if (x.k) {   // older links named each subaccount
         const acct = keyAt(x.k);
         if (acct) {
-          key = 'g:' + acct.id;
+          key = `k:${acct.id}:${x.n}`;
           if (!old) acct.hiddenSubs = [...(acct.hiddenSubs || []).filter(n => n !== x.n), ...(x.hidden ? [x.n] : [])];
         }
       } else {
@@ -257,7 +259,7 @@
       } catch {}
     }
     if (!order.length) return;
-    cardOrder = KalshiClient.unitsFrom(order); totalHidden = hide.has('total');
+    cardOrder = order; totalHidden = hide.has('total');
     accounts = accounts.map(a => { const { h, ...rest } = a; return hide.has('p:' + a.w) ? { ...rest, h: true } : rest; });
   }
   // the address always holds the whole setup, so bookmarking it (or adding it to the home screen) keeps everything
@@ -483,19 +485,18 @@
     if (items.length >= 2) items.unshift({ key: 'total', type: 'total', hidden: totalHidden, label: 'All accounts', sub: 'Combined total of the accounts shown' });
     const pos = new Map(cardOrder.map((u, i) => [u, i]));
     const dflt = (x, i) => (x.key === 'total' ? -1 : 1e6 + i);              // new: All accounts first, others at the end
-    return items.map((x, i) => ({ x, i })).sort((u, v) => (pos.get(KalshiClient.unit(u.x.key)) ?? dflt(u.x, u.i)) - (pos.get(KalshiClient.unit(v.x.key)) ?? dflt(v.x, v.i))).map(u => u.x);
+    return items.map((x, i) => ({ x, i })).sort((u, v) => ((pos.get(u.x.key) ?? pos.get(KalshiClient.groupOf(u.x.key))) ?? dflt(u.x, u.i)) - ((pos.get(v.x.key) ?? pos.get(KalshiClient.groupOf(v.x.key))) ?? dflt(v.x, v.i))).map(u => u.x);
   }
   let totalHidden = false;
   const shownItems = () => {
     const shown = allItems().filter(x => !x.hidden);
     return shown.filter(x => x.type !== 'total' || shown.filter(y => y.type !== 'total').length >= 2);   // a total of one account is just that account
   };
-  // one step up or down; a Kalshi card moves its whole group
   function moveCard(key, dir) {
-    const units = [...new Set(allItems().map(x => KalshiClient.unit(x.key)))], i = units.indexOf(KalshiClient.unit(key)), j = i + dir;
-    if (i < 0 || j < 0 || j >= units.length) return;
-    [units[i], units[j]] = [units[j], units[i]];
-    cardOrder = [...units, ...cardOrder.filter(u => !units.includes(u))];
+    const keys = allItems().map(x => x.key), i = keys.indexOf(key), j = i + dir;
+    if (i < 0 || j < 0 || j >= keys.length) return;
+    [keys[i], keys[j]] = [keys[j], keys[i]];
+    cardOrder = [...keys, ...cardOrder.filter(k => !keys.includes(k) && !k.startsWith('g:'))];   // keep cards that haven't loaded yet
   }
   const shownAccounts = () => accounts.filter(a => !a.h);
   const shownSubs = () => (kalshi.subs || []).filter(s => !KalshiClient.isHidden(kAccts.find(k => k.id === s.accountId), s.n));
@@ -921,7 +922,7 @@
     if (to !== from) {
       const [k] = keys.splice(from, 1); keys.splice(to, 0, k);
       const rest = allItems().map(x => x.key).filter(k2 => !keys.includes(k2));   // keep anything not in the list
-      cardOrder = KalshiClient.unitsFrom([...keys, ...rest], k); syncUrl();
+      cardOrder = [...keys, ...rest, ...cardOrder.filter(x => !keys.includes(x) && !rest.includes(x) && !x.startsWith('g:'))]; syncUrl();
     }
     render();
   };

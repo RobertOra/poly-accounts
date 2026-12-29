@@ -338,40 +338,55 @@ var KalshiClient = (() => {
     subNames: a.s || {}, hiddenSubs: a.h || [],
   }));
   // The part of a link right after # lists the cards in order, a leading "-" meaning hidden:
-  //   alwayshedging,kalshi,-degenindebt          usernames (or wallet addresses); "kalshi" = all the subaccounts of the first key
-  //   in &kalshi= ("kalshi2" the second), kept together in number order; "all" = the All accounts card.
-  // Defaults are left out: a visible "all" at the front, and visible Kalshi groups at the end.
-  // A card order is a list of units: 'total', 'p:<wallet>' and 'g:<account id>' (a whole Kalshi account).
-  const unit = key => key.replace(/^k:(.+):\d+$/, 'g:$1');
-  const uniq = list => [...new Set(list)];
-  // the units after cards were dragged: a Kalshi group goes where the card that was moved (anchor) went
-  const unitsFrom = (keys, anchor) => {
-    const u = anchor && unit(anchor);
-    if (!u || !u.startsWith('g:')) return uniq(keys.map(unit));
-    const before = uniq(keys.slice(0, keys.indexOf(anchor)).map(unit).filter(x => x !== u));
-    return uniq([...before, u, ...keys.map(unit)]);
+  //   alwayshedging,kalshi,-degenindebt            usernames (or wallet addresses); "kalshi" = all subaccounts of the first key
+  //   in &kalshi= ("kalshi2" the second), together and in number order. Split or reordered, each is named: kalshi.1, kalshi2.0
+  //   "all" = the All accounts card. Defaults are left out: a visible "all" at the front, visible "kalshi" words at the end.
+  // Card keys are 'total', 'p:<wallet>', 'k:<account id>:<sub>', and 'g:<account id>' for a whole account.
+  const groupOf = key => key.replace(/^k:(.+):\d+$/, 'g:$1');
+  // keys in the saved order; new ones go to the end, except All accounts which starts at the front
+  const sortKeys = (keys, saved) => {
+    const pos = new Map(saved.map((k, i) => [k, i]));
+    const rank = (k, i) => pos.get(k) ?? pos.get(groupOf(k)) ?? (k === 'total' ? -1 : 1e6 + i);
+    return keys.map((k, i) => [k, rank(k, i)]).sort((a, b) => a[1] - b[1]).map(x => x[0]);
   };
-  // units in the saved order; new ones go to the end, except All accounts which starts at the front
-  const sortUnits = (units, saved) => {
-    const pos = new Map(saved.map(unit).map((u, i) => [u, i]));
-    const rank = (u, i) => pos.get(u) ?? (u === 'total' ? -1 : 1e6 + i);
-    return units.map((u, i) => [u, rank(u, i)]).sort((a, b) => a[1] - b[1]).map(x => x[0]);
+  // an account's card keys: every subaccount once loaded; before that, what the saved order and hidden list name
+  const acctKeys = (acct, subs, saved, loaded) => {
+    const mine = subs.filter(s => s.accountId === acct.id).map(s => `k:${acct.id}:${s.n}`);
+    if (loaded && mine.length) return mine;
+    if (saved.includes('g:' + acct.id)) return ['g:' + acct.id];
+    const named = [...new Set([...saved.filter(k => k.startsWith(`k:${acct.id}:`)), ...(acct.hiddenSubs || []).map(n => `k:${acct.id}:${n}`)])];
+    return named.length ? named : ['g:' + acct.id];
   };
-  const groupWord = i => 'kalshi' + (i ? i + 1 : '');
-  const toList = (units, hidden, accts, nameOf) => {
-    const list = units.map(u => ({ u, hidden: !!hidden(u), i: u.startsWith('g:') ? accts.findIndex(a => a.id === u.slice(2)) : -1 }))
-      .filter(x => !x.u.startsWith('g:') || x.i >= 0);
-    for (let want = accts.length - 1; list.length && list[list.length - 1].i === want && !list[list.length - 1].hidden && want >= 0; want--) list.pop();
-    if (list[0]?.u === 'total' && !list[0].hidden) list.shift();
-    return list.map(x => (x.hidden ? '-' : '') + (x.u === 'total' ? 'all' : x.i >= 0 ? groupWord(x.i) : nameOf(x.u.slice(2)))).join(',');
+  const toList = (keys, hidden, accts, nameOf, complete) => {
+    let list = keys.slice();
+    for (const a of accts) {   // one word for the account when its visible cards sit together, in number order
+      const mine = k => k.startsWith(`k:${a.id}:`);
+      if (!complete(a.id) || !list.some(mine)) continue;
+      const shown = list.filter(k => mine(k) && !hidden(k));
+      const rest = shown.length ? list.filter(k => !mine(k) || !hidden(k)) : list;
+      const group = shown.length ? shown : rest.filter(mine), start = rest.indexOf(group[0]);
+      const together = group.every((k, i) => rest[start + i] === k && (!i || +k.split(':')[2] > +group[i - 1].split(':')[2]));
+      if (together) list = rest.map(k => (k === group[0] ? 'g:' + a.id : k)).filter(k => !mine(k));
+    }
+    const at = k => accts.findIndex(a => a.id === k.split(':')[1]), word = i => 'kalshi' + (i ? i + 1 : '');
+    const out = list.filter(k => !/^[gk]:/.test(k) || at(k) >= 0);
+    for (let want = accts.length - 1; want >= 0 && out.length; want--) {
+      const last = out[out.length - 1];
+      if (!last.startsWith('g:') || at(last) !== want || hidden(last)) break;
+      out.pop();
+    }
+    if (out[0] === 'total' && !hidden('total')) out.shift();
+    const text = k => k === 'total' ? 'all' : k.startsWith('g:') ? word(at(k)) : k.startsWith('k:') ? `${word(at(k))}.${k.split(':')[2]}` : nameOf(k.slice(2));
+    return out.map(k => (hidden(k) ? '-' : '') + text(k)).join(',');
   };
-  // -> [{ hidden, total } | { hidden, group (1 = first key) } | { hidden, k, n } (older links) | { hidden, name }]
+  // -> [{ hidden, total } | { hidden, group (1 = first key) } | { hidden, k, n } | { hidden, name }]
   const fromList = hash => {
     const raw = decodeURIComponent(String(hash || '').replace(/^[^#]*#/, '')).split('&')[0];
     if (/^(import|k|kalshi|poly|view)=/.test(raw)) return [];
     return raw.split(',').map(x => x.trim()).filter(Boolean).map(x => {
-      const hidden = x.startsWith('-'), t = x.replace(/^-/, '').replace(/^@/, ''), m = t.match(/^k(\d+)\.(\d+)$/), g = t.match(/^kalshi(\d*)$/i);
-      return t === 'all' ? { hidden, total: true } : g ? { hidden, group: +g[1] || 1 } : m ? { hidden, k: +m[1], n: +m[2] } : { hidden, name: t };
+      const hidden = x.startsWith('-'), t = x.replace(/^-/, '').replace(/^@/, '');
+      const m = t.match(/^(?:kalshi(\d*)|k(\d+))\.(\d+)$/i), g = t.match(/^kalshi(\d*)$/i);
+      return t === 'all' ? { hidden, total: true } : g ? { hidden, group: +g[1] || 1 } : m ? { hidden, k: +(m[1] || m[2]) || 1, n: +m[3] } : { hidden, name: t };
     });
   };
   // A username goes into a link only once Polymarket's search is seen to find that account by it; otherwise the wallet does.
@@ -379,7 +394,7 @@ var KalshiClient = (() => {
   const userOk = new Map(), checks = new Map();   // wallet -> username that works (or null) / the check in progress
   const checkName = (wallet, name) => {
     if (!checks.has(wallet)) checks.set(wallet, (async () => {
-      if (!/^[A-Za-z0-9_.-]{1,64}$/.test(name || '') || /^(-|0x|(all|kalshi\d*|k\d+\.\d+)$)/i.test(name)) { userOk.set(wallet, null); return; }
+      if (!/^[A-Za-z0-9_.-]{1,64}$/.test(name || '') || /^(-|0x|(all|kalshi\d*(\.\d+)?|k\d+\.\d+)$)/i.test(name)) { userOk.set(wallet, null); return; }
       const finds = async (text, limit) => {
         const r = await fetch(`https://gamma-api.polymarket.com/public-search?q=${encodeURIComponent(text)}&search_profiles=true&limit_per_type=${limit}`, { signal: AbortSignal.timeout(8000) });
         if (!r.ok) throw new Error('search');
@@ -409,5 +424,5 @@ var KalshiClient = (() => {
   const groupHidden = (acct, subs) => { const mine = subs.filter(s => s.accountId === acct?.id); return !!(acct?.hideAll || (mine.length && mine.every(s => isHidden(acct, s.n)))); };
   const newId = () => 'k' + Math.random().toString(36).slice(2, 9);
 
-  return { summary, load, status, check, toLink, unit, unitsFrom, sortUnits, toList, fromList, checkName, nameChecked, linkName, groupHidden, fromView, fromLink, newId, subLabel, subCaption, isHidden };
+  return { summary, load, status, check, toLink, groupOf, sortKeys, acctKeys, toList, fromList, checkName, nameChecked, linkName, groupHidden, fromView, fromLink, newId, subLabel, subCaption, isHidden };
 })();
