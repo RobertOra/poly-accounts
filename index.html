@@ -1025,9 +1025,16 @@
     const opened = location.hash, legacy = importList(location.hash), names = listFromHash(location.hash);
     if (names) $('main').innerHTML = '<div class="none">Finding accounts…</div>';
     // the relay's ready copy of each account's public data: shown at once, then replaced by the live data
-    const copies = !legacy && names ? await PolyOrders.copies(names.map(x => x.toLowerCase())) : {};
-    const rest = legacy || !names ? [] : names.filter(x => !copies[x.toLowerCase()]);
-    const looked = rest.length ? await resolveNames(rest) : [];
+    // Both at once: the relay's copy and the live name lookup. Whichever answers first puts the page up; live data takes over.
+    const want = !legacy && names ? names : [];
+    const copying = PolyOrders.copies(want.map(x => x.toLowerCase()));
+    const searching = want.length ? resolveNames(want) : Promise.resolve([]);
+    const first = await Promise.race([copying.then(c => ({ c })), searching.then(() => ({}))]);
+    const copies = first.c || {};
+    const looked = want.every(x => copies[x.toLowerCase()]) ? [] : await searching;
+    if (!first.c) copying.then(got => {   // the lookup won: use the copy only where live data isn't in yet
+      for (const c of Object.values(got)) if (data[c.w]?.value === undefined) { data[c.w] = Object.assign(data[c.w] || {}, c.data); renderCard('p:' + c.w); }
+    });
     accounts = legacy || (names || []).map(x => {
       const c = copies[x.toLowerCase()];
       if (!c) return looked.find(a => a.w === x.toLowerCase() || (a.u || '').toLowerCase() === x.toLowerCase());
