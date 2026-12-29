@@ -147,7 +147,7 @@
 <div class="updated" id="updated"></div>
 <main id="main"></main>
 <script src="kalshi.js?v=95506933d4"></script>
-<script src="polyorders.js?v=90aa1ae692"></script>
+<script src="polyorders.js?v=f4def7964c"></script>
 <script>
 { const f = window.fetch.bind(window); window.fetch = (u, o = {}) => f(u, { ...o, signal: o.signal || AbortSignal.timeout(15000) }); }
 </script>
@@ -336,8 +336,9 @@
     if (!polyKeys[w]) { d.orders = null; d.ordersErr = null; }
     else if (!ordersBusy[w]) {
       ordersBusy[w] = true;
-      Promise.race([PolyOrders.load(polyKeys[w], w), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 60000))])
-        .then(v => { d.orders = v; d.ordersErr = null; }, e => {
+      // from the relay's copy (never live); null while its first one is being made
+      Promise.race([PolyOrders.fromRelay(polyKeys[w], w, savePolyKeys), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 60000))])
+        .then(v => { if (v) d.orders = v; else setTimeout(() => loadAccount(w).catch(() => {}), 20000); d.ordersErr = null; }, e => {
           if (e?.auth) { d.orders = null; d.ordersErr = 'Resting orders: key not accepted. Copy a fresh link with keys from the extension.'; delete polyKeys[w]; savePolyKeys(); }
           else d.ordersErr = "Resting orders didn't load; it will retry.";
         })
@@ -1023,13 +1024,26 @@
   (async () => {
     const opened = location.hash, legacy = importList(location.hash), names = listFromHash(location.hash);
     if (names) $('main').innerHTML = '<div class="none">Finding accounts…</div>';
-    accounts = legacy || (names ? await resolveNames(names) : []);
+    // the relay's ready copy of each account's public data: shown at once, then replaced by the live data
+    const copies = !legacy && names ? await PolyOrders.copies(names.map(x => x.toLowerCase())) : {};
+    const rest = legacy || !names ? [] : names.filter(x => !copies[x.toLowerCase()]);
+    const looked = rest.length ? await resolveNames(rest) : [];
+    accounts = legacy || (names || []).map(x => {
+      const c = copies[x.toLowerCase()];
+      if (!c) return looked.find(a => a.w === x.toLowerCase() || (a.u || '').toLowerCase() === x.toLowerCase());
+      data[c.w] = { ...c.data };
+      return Object.fromEntries(Object.entries({ w: c.w, n: c.name || short(c.w), u: c.name || undefined, i: c.image || undefined }).filter(([, v]) => v));
+    }).filter(Boolean);
     const found = accounts.length;
     await addKeyAccounts(linkKeyWallets);
     applyLayout(opened);
     // if nothing in the list could be looked up, leave the address alone so a reload can try again
     ready = !(names && found < names.length);   // (opening Edit also turns rewriting on)
     syncUrl(); render(); refresh();
+    // accounts the relay had no copy of: ask by wallet, which also has it start keeping one
+    PolyOrders.copies(accounts.filter(a => !data[a.w]?.positions).map(a => a.w)).then(got => {
+      for (const c of Object.values(got)) if (data[c.w]?.value === undefined) { data[c.w] = Object.assign(data[c.w] || {}, c.data); renderCard('p:' + c.w); }
+    });
   })();
   // typing or tapping another link in an open tab only changes the part after #, which doesn't reload: do it, so the link is read
   // (the page's own address rewrites use replaceState, which doesn't fire this)

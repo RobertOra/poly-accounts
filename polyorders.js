@@ -28,7 +28,8 @@ var PolyOrders = (() => {
   // An account can have 10,000+ resting orders: listing and naming them all would be slow and useless.
   // Result: the 20 newest, newest first, with .total (all orders), .totalCash (cash tied up by buy orders) and .capped (stopped early).
   const KEEP = 20, MAX_PAGES = 60;
-  async function load(rec, wallet) {
+  async function load(rec, wallet, known) {   // known: market names already looked up, kept by the caller
+    for (const [id, m] of Object.entries(known || {})) markets.set(id, m);
     const me = wallet ? wallet.toLowerCase() : '';
     let top = [], total = 0, totalCash = 0, cursor = '', capped = false;
     for (let i = 0; ; i++) {                          // keep paging until the cursor is empty, even past empty pages
@@ -50,6 +51,7 @@ var PolyOrders = (() => {
       if (!cursor || cursor === 'LTE=') break;
     }
     await lookup([...new Set(top.map(x => x.o.market))]);
+    if (known) for (const { o } of top) if (markets.has(o.market)) known[o.market] = markets.get(o.market);
     const rows = top.map(({ o, ts }) => {
       const m = markets.get(o.market) || {};
       const price = +o.price || 0, remaining = Math.max(0, (+o.original_size || 0) - (+o.size_matched || 0)), buy = o.side === 'BUY';
@@ -60,18 +62,48 @@ var PolyOrders = (() => {
     return rows;
   }
 
-  // links: [[wallet, base, key], ...] as base64url JSON
+  // ---- the relay: pages get resting orders from it (delayed), and a ready copy of each account's public data (to show at once)
+  const RELAY = 'https://kalshi-accounts.robu-ora.workers.dev/k';
+  async function call(path, body) {
+    const r = await fetch(RELAY + path, { cache: 'no-store', signal: AbortSignal.timeout(20000),
+      ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+    if (r.status === 401) throw Object.assign(new Error('key not accepted'), { auth: true });
+    if (r.status === 404) throw Object.assign(new Error('gone'), { gone: true });
+    if (!r.ok) throw new Error('relay ' + r.status);
+    return r.json();
+  }
+  // { id (username or wallet, lower case): { w, name, image, at, data } } for those the relay has a fresh copy of
+  const copies = async ids => { try { return ids.length ? (await call('/pm?ids=' + encodeURIComponent(ids.join(',')))).copies || {} : {}; } catch { return {}; } };
+  // hand the relay a wallet's read-only key (once); rec gets a token
+  async function share(rec, wallet) {
+    if (!rec.token && rec.key) rec.token = (await call('/orders', { wallet, base: rec.base, key: rec.key })).token;
+    return rec.token;
+  }
+  // the relay's copy of the resting orders, in the same shape load() gives; null while the first one is being made
+  async function fromRelay(rec, wallet, onShared) {
+    if (!rec.token) { await share(rec, wallet); onShared?.(); }
+    let j;
+    try { j = await call('/orders/' + rec.token); }
+    catch (e) { if (!e.gone || !rec.key) throw e; delete rec.token; await share(rec, wallet); onShared?.(); j = await call('/orders/' + rec.token); }
+    if (j.error) throw Object.assign(new Error(j.error), { auth: true });
+    if (j.pending) return null;
+    return Object.assign(j.rows, { total: j.total, totalCash: j.totalCash, capped: j.capped });
+  }
+
+  // links: [[wallet, token], ...] as base64url JSON (older links: [wallet, base, key])
   const b64url = s => btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const unb64url = s => atob(s.replace(/-/g, '+').replace(/_/g, '/'));
   const ADDR = /^0x[0-9a-f]{40}$/i;
-  const toLink = keys => b64url(JSON.stringify(Object.entries(keys || {}).filter(([, r]) => r?.key && r.base).map(([w, r]) => [w, r.base, r.key])));
+  const toLink = keys => b64url(JSON.stringify(Object.entries(keys || {}).filter(([, r]) => r?.token || (r?.key && r.base)).map(([w, r]) => (r.token ? [w, r.token] : [w, r.base, r.key]))));
   const fromLink = s => {
     const out = {};
     for (const x of JSON.parse(unb64url(s)) || []) {
-      if (Array.isArray(x) && ADDR.test(x[0]) && ADDR.test(x[1]) && typeof x[2] === 'string' && x[2]) out[x[0].toLowerCase()] = { base: x[1].toLowerCase(), key: x[2] };
+      if (!Array.isArray(x) || !ADDR.test(x[0])) continue;
+      if (x.length === 2 && /^[A-Za-z0-9_-]{22}$/.test(x[1])) out[x[0].toLowerCase()] = { token: x[1] };
+      else if (ADDR.test(x[1]) && typeof x[2] === 'string' && x[2]) out[x[0].toLowerCase()] = { base: x[1].toLowerCase(), key: x[2] };
     }
     return out;
   };
 
-  return { load, toLink, fromLink };
+  return { load, copies, share, fromRelay, toLink, fromLink };
 })();
