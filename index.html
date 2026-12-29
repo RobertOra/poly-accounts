@@ -146,7 +146,7 @@
 </div>
 <div class="updated" id="updated"></div>
 <main id="main"></main>
-<script src="kalshi.js?v=93dde89029"></script>
+<script src="kalshi.js?v=ec2cc5c8c0"></script>
 <script src="polyorders.js?v=90aa1ae692"></script>
 <script>
 { const f = window.fetch.bind(window); window.fetch = (u, o = {}) => f(u, { ...o, signal: o.signal || AbortSignal.timeout(15000) }); }
@@ -210,16 +210,16 @@
   const pmInOrder = () => { try { return allItems().filter(x => x.type === 'pm').map(x => x.a); } catch { return accounts; } };
   const linkPolyKeys = () => Object.fromEntries(Object.entries(polyKeys).filter(([w]) => accounts.some(a => a.w === w)));
   const hasKeys = () => kAccts.length > 0 || Object.keys(linkPolyKeys()).length > 0;
-  const isHiddenKey = key => {
-    if (key === 'total') return totalHidden;
-    if (key.startsWith('p:')) return !!accounts.find(a => a.w === key.slice(2))?.h;
-    const [, id, n] = key.split(':');
-    return KalshiClient.isHidden(kAccts.find(k => k.id === id), +n);
+  const unitHidden = u => {
+    if (u === 'total') return totalHidden;
+    if (u.startsWith('p:')) return !!accounts.find(a => a.w === u.slice(2))?.h;
+    return KalshiClient.groupHidden(kAccts.find(k => k.id === u.slice(2)), kalshi.subs || []);
   };
   const shareLink = withKeys => {
-    const keys = KalshiClient.linkOrder(allItems().map(x => x.key), cardOrder, kAccts, !!kalshi.loadedAt);
+    const all = [...accounts.map(a => 'p:' + a.w), ...(withKeys ? kAccts.map(k => 'g:' + k.id) : [])];
+    if (all.length >= 2 || totalHidden) all.unshift('total');
     return location.origin + location.pathname
-      + '#' + KalshiClient.toList(withKeys ? keys : keys.filter(k => !k.startsWith('k:')), isHiddenKey, kAccts)
+      + '#' + KalshiClient.toList(KalshiClient.sortUnits(all, cardOrder), unitHidden, kAccts, KalshiClient.linkName)
       + (withKeys && kAccts.length ? '&kalshi=' + KalshiClient.toLink(kAccts) : '')
       + (withKeys && Object.keys(linkPolyKeys()).length ? '&poly=' + PolyOrders.toLink(linkPolyKeys()) : '');
   };
@@ -230,20 +230,24 @@
     try { const m = String(hash).match(/[#&]kalshi=([A-Za-z0-9_-]+)/); if (m) linked = KalshiClient.fromLink(m[1]); } catch {}
     const old = String(hash).match(/[#&]view=([A-Za-z0-9_-]+)/)?.[1];
     const order = [], hide = new Set();
+    const keyAt = i => (linked[i - 1] ? kAccts.find(k => k.keyId === linked[i - 1].keyId) : kAccts[i - 1]);   // the i-th key in this link
     for (const x of list) {
       let key = null;
       if (x.total) key = 'total';
-      else if (x.k) {   // the k-th key in this link, whatever its place among the keys already here
-        const acct = linked[x.k - 1] ? kAccts.find(k => k.keyId === linked[x.k - 1].keyId) : kAccts[x.k - 1];
+      else if (x.group) {
+        const acct = keyAt(x.group);
+        if (acct) { key = 'g:' + acct.id; if (x.hidden) acct.hideAll = true; }
+      } else if (x.k) {   // older links named each subaccount
+        const acct = keyAt(x.k);
         if (acct) {
-          key = `k:${acct.id}:${x.n}`;
+          key = 'g:' + acct.id;
           if (!old) acct.hiddenSubs = [...(acct.hiddenSubs || []).filter(n => n !== x.n), ...(x.hidden ? [x.n] : [])];
         }
       } else {
         const t = x.name.toLowerCase(), a = accounts.find(a => a.w === t || (a.u || '').toLowerCase() === t);
         if (a) key = 'p:' + a.w;
       }
-      if (key) { order.push(key); if (x.hidden) hide.add(key); }
+      if (key) { order.push(key); if (x.hidden && !x.k) hide.add(key); }
     }
     if (old) {
       try {
@@ -253,7 +257,7 @@
       } catch {}
     }
     if (!order.length) return;
-    cardOrder = order; totalHidden = hide.has('total');
+    cardOrder = KalshiClient.unitsFrom(order); totalHidden = hide.has('total');
     accounts = accounts.map(a => { const { h, ...rest } = a; return hide.has('p:' + a.w) ? { ...rest, h: true } : rest; });
   }
   // the address always holds the whole setup, so bookmarking it (or adding it to the home screen) keeps everything
@@ -261,6 +265,9 @@
     if (!ready) return;
     const target = accounts.length || kAccts.length ? shareLink(true).slice(location.origin.length) : location.pathname;
     if (location.pathname + location.hash !== target) history.replaceState(null, '', target);
+    // usernames replace wallet addresses in the address once each is confirmed to be searchable
+    const unchecked = accounts.filter(a => !KalshiClient.nameChecked(a.w));
+    if (unchecked.length) Promise.all(unchecked.map(a => KalshiClient.checkName(a.w, a.u))).then(() => { if (unchecked.some(a => KalshiClient.nameChecked(a.w))) syncUrl(); });
   }
   const saveAccounts = () => syncUrl();
   let range = store.get('range', '1w');
@@ -474,20 +481,21 @@
       ...(kalshi.subs || []).map(s => ({ key: `k:${s.accountId}:${s.n}`, type: 'k', s, hidden: KalshiClient.isHidden(kAcctOf(s), s.n), label: kName(s), sub: KalshiClient.subCaption(kAcctOf(s), s.n) })),
     ];
     if (items.length >= 2) items.unshift({ key: 'total', type: 'total', hidden: totalHidden, label: 'All accounts', sub: 'Combined total of the accounts shown' });
-    const pos = new Map(cardOrder.map((k, i) => [k, i]));
+    const pos = new Map(cardOrder.map((u, i) => [u, i]));
     const dflt = (x, i) => (x.key === 'total' ? -1 : 1e6 + i);              // new: All accounts first, others at the end
-    return items.map((x, i) => ({ x, i })).sort((u, v) => (pos.get(u.x.key) ?? dflt(u.x, u.i)) - (pos.get(v.x.key) ?? dflt(v.x, v.i))).map(u => u.x);
+    return items.map((x, i) => ({ x, i })).sort((u, v) => (pos.get(KalshiClient.unit(u.x.key)) ?? dflt(u.x, u.i)) - (pos.get(KalshiClient.unit(v.x.key)) ?? dflt(v.x, v.i))).map(u => u.x);
   }
   let totalHidden = false;
   const shownItems = () => {
     const shown = allItems().filter(x => !x.hidden);
     return shown.filter(x => x.type !== 'total' || shown.filter(y => y.type !== 'total').length >= 2);   // a total of one account is just that account
   };
+  // one step up or down; a Kalshi card moves its whole group
   function moveCard(key, dir) {
-    const keys = allItems().map(x => x.key), i = keys.indexOf(key), j = i + dir;
-    if (i < 0 || j < 0 || j >= keys.length) return;
-    [keys[i], keys[j]] = [keys[j], keys[i]];
-    cardOrder = [...keys, ...cardOrder.filter(k => !keys.includes(k))];   // keep cards that haven't loaded yet
+    const units = [...new Set(allItems().map(x => KalshiClient.unit(x.key)))], i = units.indexOf(KalshiClient.unit(key)), j = i + dir;
+    if (i < 0 || j < 0 || j >= units.length) return;
+    [units[i], units[j]] = [units[j], units[i]];
+    cardOrder = [...units, ...cardOrder.filter(u => !units.includes(u))];
   }
   const shownAccounts = () => accounts.filter(a => !a.h);
   const shownSubs = () => (kalshi.subs || []).filter(s => !KalshiClient.isHidden(kAccts.find(k => k.id === s.accountId), s.n));
@@ -913,7 +921,7 @@
     if (to !== from) {
       const [k] = keys.splice(from, 1); keys.splice(to, 0, k);
       const rest = allItems().map(x => x.key).filter(k2 => !keys.includes(k2));   // keep anything not in the list
-      cardOrder = [...keys, ...rest, ...cardOrder.filter(k => !keys.includes(k) && !rest.includes(k))]; syncUrl();
+      cardOrder = KalshiClient.unitsFrom([...keys, ...rest], k); syncUrl();
     }
     render();
   };
@@ -925,7 +933,7 @@
   document.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.id === 'edit') {
-      ed.open = !ed.open; ed.results = null; ed.msg = '';
+      ed.open = !ed.open; ed.results = null; ed.msg = ''; ready = true;
       if (!ed.open) { active = Math.min(active, Math.max(0, accounts.length - 1)); store.set('active', active); render(); refresh(); return; }
       render(); return;
     }
@@ -1023,10 +1031,11 @@
     const opened = location.hash, legacy = importList(location.hash), names = listFromHash(location.hash);
     if (names) $('main').innerHTML = '<div class="none">Finding accounts…</div>';
     accounts = legacy || (names ? await resolveNames(names) : []);
+    const found = accounts.length;
     await addKeyAccounts(linkKeyWallets);
     applyLayout(opened);
     // if nothing in the list could be looked up, leave the address alone so a reload can try again
-    ready = !(names && !accounts.length);
+    ready = !(names && found < names.length);   // (opening Edit also turns rewriting on)
     syncUrl(); render(); refresh();
   })();
   // typing or tapping another link in an open tab only changes the part after #, which doesn't reload: do it, so the link is read
