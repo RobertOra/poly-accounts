@@ -1020,6 +1020,9 @@
       render(); refresh();
     });
   } else { addKeyAccounts(linkKeyWallets).finally(() => { applyNewView(); if (accounts.length) syncUrl(); render(); refresh(); }); }
+  // typing or tapping another link in an open tab only changes the part after #, which doesn't reload: do it, so the link is read
+  // (the page's own address rewrites use replaceState, which doesn't fire this)
+  window.addEventListener('hashchange', () => location.reload());
   setInterval(() => { if (!document.hidden) refresh(); }, 60000);
   setInterval(() => { if (updatedAt && !ed.open) $('updated').textContent = 'Updated ' + ago(updatedAt / 1000); }, 15000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - updatedAt > 20000) refresh(); });
