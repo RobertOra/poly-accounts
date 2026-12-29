@@ -10,23 +10,54 @@ var KalshiClient = (() => {
     const b64 = String(pem).replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
     return Uint8Array.from(atob(b64), c => c.charCodeAt(0));
   };
+  // the private key for signing, and the public half (the relay checks it before giving out a saved answer)
   function signingKey(acct) {
-    if (!keys.has(acct.pem)) keys.set(acct.pem, crypto.subtle.importKey('pkcs8', pemToDer(acct.pem), { name: 'Ed25519' }, false, ['sign']));
+    if (!keys.has(acct.pem)) keys.set(acct.pem, (async () => {
+      const key = await crypto.subtle.importKey('pkcs8', pemToDer(acct.pem), { name: 'Ed25519' }, true, ['sign']);
+      return { key, pub: (await crypto.subtle.exportKey('jwk', key)).x };
+    })());
     return keys.get(acct.pem);
   }
+  // Only a few requests wait on the relay at a time; lower subaccounts go first, so the cards fill in one by one.
+  const gate = max => {
+    let busy = 0; const waiting = [];
+    return async (rank, job) => {
+      if (busy >= max) await new Promise(go => { waiting.push({ rank, go }); waiting.sort((a, b) => a.rank - b.rank); });
+      else busy++;
+      try { return await job(); }
+      finally { const n = waiting.shift(); if (n) n.go(); else busy--; }
+    };
+  };
+  const accountGate = gate(3), publicGate = gate(4);
+  const oldest = {};   // key id -> when the oldest current data (balances, positions, orders) was fetched from Kalshi
   async function get(acct, path, query = '') {
-    const headers = {};
-    if (acct && path.includes('/portfolio/')) {
-      const ts = String(Date.now());
-      const sig = await crypto.subtle.sign({ name: 'Ed25519' }, await signingKey(acct), new TextEncoder().encode(ts + 'GET' + path));
-      headers['KALSHI-ACCESS-KEY'] = acct.keyId;
-      headers['KALSHI-ACCESS-TIMESTAMP'] = ts;
-      headers['KALSHI-ACCESS-SIGNATURE'] = btoa(String.fromCharCode(...new Uint8Array(sig)));
-    }
-    const r = await fetch(RELAY + path + query, { headers, cache: 'no-store', signal: AbortSignal.timeout(20000) });   // a hung request must not stall the whole page
-    if (r.status === 401) throw Object.assign(new Error('Kalshi did not accept this API key'), { auth: true });
-    if (!r.ok) throw new Error(`Kalshi ${r.status}`);
-    return r.json();
+    const signed = acct && path.includes('/portfolio/');
+    return (signed ? accountGate : publicGate)(Number(query.match(/subaccount=(\d+)/)?.[1] || 0), async () => {
+      const deadline = Date.now() + 360000;
+      for (;;) {
+        const headers = {};
+        if (signed) {   // signed fresh on every try: the timestamp must be current
+          const ts = String(Date.now()), { key, pub } = await signingKey(acct);
+          const sig = await crypto.subtle.sign({ name: 'Ed25519' }, key, new TextEncoder().encode(ts + 'GET' + path));
+          headers['KALSHI-ACCESS-KEY'] = acct.keyId;
+          headers['KALSHI-ACCESS-TIMESTAMP'] = ts;
+          headers['KALSHI-ACCESS-SIGNATURE'] = btoa(String.fromCharCode(...new Uint8Array(sig)));
+          headers['X-Public-Key'] = pub;
+        }
+        const r = await fetch(RELAY + path + query, { headers, cache: 'no-store', signal: AbortSignal.timeout(20000) });   // a hung request must not stall the whole page
+        if (r.status === 429 && Date.now() < deadline) {   // the shared queue is full: wait the time the relay says
+          await new Promise(done => setTimeout(done, (Number(r.headers.get('Retry-After')) || 3) * 1000));
+          continue;
+        }
+        if (r.status === 401) throw Object.assign(new Error('Kalshi did not accept this API key'), { auth: true });
+        if (!r.ok) throw new Error(`Kalshi ${r.status}`);
+        if (signed && /\/(balances|positions|orders)$/.test(path) && !query.includes('event_ticker')) {
+          const at = Date.now() - (Number(r.headers.get('X-Data-Age')) || 0) * 1000;
+          oldest[acct.keyId] = Math.min(oldest[acct.keyId] ?? at, at);
+        }
+        return r.json();
+      }
+    });
   }
   async function pages(acct, path, field, params, max = 5) {
     const out = [];
@@ -87,12 +118,17 @@ var KalshiClient = (() => {
 
   async function subaccount(acct, n, cash) {
     const q = `subaccount=${n}`;
-    const [posRaw, fillsAll, setRaw, ordersRaw] = await Promise.all([
+    const [posRaw, history, setRaw, ordersRaw, newest] = await Promise.all([
       pages(acct, '/trade-api/v2/portfolio/positions', 'market_positions', q),
       pages(acct, '/trade-api/v2/portfolio/fills', 'fills', q, 10),   // all of them: closed trades are dated by their fills
       pages(acct, '/trade-api/v2/portfolio/settlements', 'settlements', q),
       pages(acct, '/trade-api/v2/portfolio/orders', 'orders', q + '&status=resting', 2),
+      get(acct, '/trade-api/v2/portfolio/fills', `?${q}&limit=50`).then(j => j.fills || []),
     ]);
+    // the history is reused for a few minutes; the newest 50 fills are fresher, so lay them on top
+    const id = f => f.fill_id || f.trade_id || JSON.stringify(f);
+    const seen = new Set(newest.map(id));
+    const fillsAll = [...newest, ...history.filter(f => !seen.has(id(f)))];
     const positions = (await Promise.all(posRaw.map(async p => {
       const count = num(p, ['position_fp', 'position']);
       if (!count) return null;
@@ -230,24 +266,65 @@ var KalshiClient = (() => {
     return bySub;
   }
 
-  // every subaccount of one Kalshi account, each reported separately
-  async function summary(acct) {
+  // every subaccount of one Kalshi account, each reported separately; onSub is called as each one is ready
+  async function summary(acct, onSub) {
+    delete oldest[acct.keyId];
+    const cash = await balances(acct);
+    const nums = [...cash.keys()].sort((a, b) => a - b);
+    const rw = rewards(acct, nums).catch(() => ({}));
+    return Promise.all(nums.map(async n => {
+      const s = await subaccount(acct, n, cash.get(n));
+      s.rewards = ((await rw)[n] || []).sort((a, b) => a[0] - b[0]);   // [ts, amount, event]
+      onSub?.(s);
+      return s;
+    }));
+  }
+  async function balances(acct) {
     const bal = await get(acct, '/trade-api/v2/portfolio/subaccounts/balances');
     const cash = new Map();
     for (const b of bal.subaccount_balances || []) cash.set(b.subaccount_number, (cash.get(b.subaccount_number) || 0) + Number(b.balance || 0));
     if (!cash.size) cash.set(0, num(await get(acct, '/trade-api/v2/portfolio/balance'), ['balance_dollars'], ['balance']));
-    const nums = [...cash.keys()].sort((a, b) => a - b);
-    const [subs, rw] = await Promise.all([Promise.all(nums.map(n => subaccount(acct, n, cash.get(n)))), rewards(acct, nums).catch(() => ({}))]);
-    for (const s of subs) s.rewards = (rw[s.n] || []).sort((a, b) => a[0] - b[0]);   // [ts, amount, event]
-    return subs;
+    return cash;
   }
+
+  // Loads every account into `state` { byAcct, subs, error }, calling onUpdate as data arrives. Reloads at most every 2 minutes
+  // (unless forced) and never runs twice at once.
+  function load(state, getAccts, onUpdate, force) {
+    const accts = getAccts();
+    if (!accts.length) { state.subs = null; state.byAcct = {}; return Promise.resolve(); }
+    if (state.running) return force ? state.running.then(() => load(state, getAccts, onUpdate, true)) : state.running;
+    if (!force && state.loadedAt && Date.now() - state.loadedAt < 115000) return Promise.resolve();
+    const flat = () => getAccts().flatMap(a => state.byAcct[a.id] || []);
+    state.running = (async () => {
+      const errs = [];
+      await Promise.all(accts.map(async a => {
+        try {
+          state.byAcct[a.id] = await summary(a, sub => {
+            state.byAcct[a.id] = [...(state.byAcct[a.id] || []).filter(x => x.n !== sub.n), sub].sort((x, y) => x.n - y.n);
+            state.subs = flat(); onUpdate();
+          });
+        } catch (e) { errs.push(`${a.nick || 'account'}: ${e.auth ? 'key not accepted' : "didn't load"}`); }
+      }));
+      state.subs = flat();
+      state.error = errs.length ? 'Kalshi ' + errs.join(', ') : null;
+      if (!errs.length) { state.loadedAt = Date.now(); state.asOf = Math.min(...accts.map(a => oldest[a.keyId] ?? Date.now())); }
+    })().finally(() => { state.running = null; onUpdate(); });
+    onUpdate();
+    return state.running;
+  }
+  // header note: what Kalshi is doing, or how old its data is
+  const status = state => {
+    if (state.error) return state.error;
+    const min = state.asOf ? Math.floor((Date.now() - state.asOf) / 60000) : 0;
+    if (state.running) return state.asOf ? (min >= 5 ? `Kalshi data ${min} min old, updating…` : '') : 'Loading Kalshi…';
+    return min >= 1 ? `Kalshi data ${min} min old` : '';
+  };
 
   // validate a pasted key before saving it: must parse and be accepted by Kalshi
   async function check(acct) {
     if (!/^[0-9a-f-]{20,}$/i.test(acct.keyId || '')) throw new Error('That API key ID looks wrong.');
     try { await signingKey(acct); } catch { keys.delete(acct.pem); throw new Error("That private key couldn't be read. Paste the whole key, including the BEGIN/END lines."); }
-    const subs = await summary(acct);
-    return subs.length;
+    return (await balances(acct)).size;
   }
 
   // links: [{ n: nick, k: keyId, p: private key body }] as base64url JSON
@@ -279,5 +356,5 @@ var KalshiClient = (() => {
   const isHidden = (acct, n) => !!acct?.hiddenSubs?.includes(n);
   const newId = () => 'k' + Math.random().toString(36).slice(2, 9);
 
-  return { summary, check, toLink, toView, fromView, fromLink, newId, subLabel, subCaption, isHidden };
+  return { summary, load, status, check, toLink, toView, fromView, fromLink, newId, subLabel, subCaption, isHidden };
 })();
