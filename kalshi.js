@@ -1,7 +1,8 @@
-// Kalshi, read-only, signed on this device. The private key never leaves the device: each request is signed here
-// (Ed25519 via WebCrypto) and sent through a relay only because Kalshi's API refuses requests from web pages.
-// Shared by the poly-accounts phone page and the Chrome extension's accounts page (keep the two copies identical).
-// An account: { id, nick, keyId, pem, subNames: { n: name }, hiddenSubs: [n] }. summary(account) -> [{ n, nick, accountId, cash, positions, orders, fills, settlements }]
+// Kalshi, read-only. The pages don't ask Kalshi themselves: a read-only key is given once to the relay, which keeps that
+// account's data up to date and hands out a token. Pages (and links) carry only the token and download the finished data.
+// summary() below is what computes it; the relay runs this same file for that (see kalshi-worker/deploy.sh).
+// Shared by the poly-accounts phone page, the Chrome extension's accounts page and the relay (keep the copies identical).
+// An account: { id, nick, feed: token, keyId?, pem? (only where the key was entered), subNames: { n: name }, hiddenSubs: [n] }.
 var KalshiClient = (() => {
   const RELAY = 'https://kalshi-accounts.robu-ora.workers.dev/k';
   const keys = new Map();
@@ -172,7 +173,7 @@ var KalshiClient = (() => {
       if (!c) { const m = await market(t); remember(t, m); c = names[t] || {}; }
       titles[t] = c.t || t; urls[t] = c.e ? link({ event_ticker: c.e }) : '';
     });
-    await Promise.race([new Promise(r => setTimeout(r, 4000)), Promise.all(nameJobs)]);
+    await Promise.race([new Promise(r => setTimeout(r, typeof NAME_WAIT === 'number' ? NAME_WAIT : 4000)), Promise.all(nameJobs)]);
     // Kalshi's "sell Yes" while holding no Yes is really "buy No" (outcome_side says which contracts you end up with).
     // Show orders by that outcome at its own price; only orders that open a position tie up cash.
     const orders = ordersRaw.map(o => {
@@ -312,56 +313,91 @@ var KalshiClient = (() => {
     return cash;
   }
 
-  // Loads every account into `state` { byAcct, subs, error }, calling onUpdate as data arrives. Reloads at most every 2 minutes
-  // (unless forced) and never runs twice at once.
-  function load(state, getAccts, onUpdate, force) {
+  const keyBody = pem => String(pem).replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
+  async function feedCall(method, path, body) {
+    const r = await fetch(RELAY + '/feed' + path, { method, cache: 'no-store', signal: AbortSignal.timeout(20000),
+      ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+    if (r.status === 401) throw Object.assign(new Error('Kalshi did not accept this API key'), { auth: true });
+    if (r.status === 404) throw Object.assign(new Error('this link is no longer active'), { gone: true });
+    if (!r.ok) throw new Error('the relay said ' + r.status);
+    return r.json();
+  }
+  // hand the relay this account's key (once) so it can keep the data up to date
+  async function share(acct) {
+    if (!acct.feed && acct.pem) acct.feed = (await feedCall('POST', '', { keyId: acct.keyId, key: keyBody(acct.pem) })).token;
+    return acct.feed;
+  }
+  // make the relay forget the key and stop updating (only possible where the key is)
+  async function unshare(acct) {
+    if (acct.feed && acct.pem) await feedCall('DELETE', '/' + acct.feed, { keyId: acct.keyId, key: keyBody(acct.pem) });
+  }
+
+  // Loads every account into `state` { byAcct, subs, error }. onUpdate is called when data changes, onShared after a key
+  // was handed to the relay (the account now has a token to save).
+  function load(state, getAccts, onUpdate, force, onShared) {
     const accts = getAccts();
     if (!accts.length) { state.subs = null; state.byAcct = {}; return Promise.resolve(); }
-    if (state.running) return force ? state.running.then(() => load(state, getAccts, onUpdate, true)) : state.running;
-    if (!force && state.loadedAt && Date.now() - state.loadedAt < 115000) return Promise.resolve();
-    const flat = () => getAccts().flatMap(a => state.byAcct[a.id] || []);
+    if (state.running) return force ? state.running.then(() => load(state, getAccts, onUpdate, true, onShared)) : state.running;
+    if (!force && state.loadedAt && Date.now() - state.loadedAt < 55000) return Promise.resolve();
     state.running = (async () => {
-      const errs = [];
+      const errs = [], times = [];
+      let pending = false;
       await Promise.all(accts.map(async a => {
         try {
-          state.byAcct[a.id] = await summary(a, sub => {
-            state.byAcct[a.id] = [...(state.byAcct[a.id] || []).filter(x => x.n !== sub.n), sub].sort((x, y) => x.n - y.n);
-            state.subs = flat(); onUpdate();
-          });
-          if (a.hideAll) { a.hiddenSubs = state.byAcct[a.id].map(s => s.n); delete a.hideAll; }
-        } catch (e) { errs.push(`${a.nick || 'account'}: ${e.auth ? 'key not accepted' : "didn't load"}`); }
+          if (!a.feed) { await share(a); onShared?.(); }
+          let j;
+          try { j = await feedCall('GET', '/' + a.feed); }
+          catch (e) {   // the relay no longer has this feed: where the key is known, hand it over again
+            if (!e.gone || !a.pem) throw e;
+            delete a.feed; await share(a); onShared?.(); j = await feedCall('GET', '/' + a.feed);
+          }
+          if (j.error) errs.push(`${a.nick || 'account'}: ${j.error}`);
+          if (j.pending) { pending = true; return; }
+          state.byAcct[a.id] = j.subs.map(s => ({ ...s, nick: a.nick, accountId: a.id }));
+          times.push(j.asOf);
+          if (a.hideAll) { a.hiddenSubs = j.subs.map(s => s.n); delete a.hideAll; }
+        } catch (e) { errs.push(`${a.nick || 'account'}: ${e.auth ? 'key not accepted' : e.gone ? e.message : "didn't load"}`); }
       }));
-      state.subs = flat();
+      state.subs = getAccts().flatMap(a => state.byAcct[a.id] || []);
       state.error = errs.length ? 'Kalshi ' + errs.join(', ') : null;
-      if (!errs.length) { state.loadedAt = Date.now(); state.asOf = Math.min(...accts.map(a => oldest[a.keyId] ?? Date.now())); }
+      state.pending = pending;
+      state.asOf = times.length ? Math.min(...times) : 0;
+      if (!errs.length && !pending) state.loadedAt = Date.now();
+      if (pending) setTimeout(() => load(state, getAccts, onUpdate, false, onShared), 15000);   // the first copy isn't ready yet: look again soon
     })().finally(() => { state.running = null; onUpdate(); });
-    onUpdate();
     return state.running;
   }
-  // header note: what Kalshi is doing, or how old its data is
+  // header note about Kalshi's data
   const status = state => {
-    if (state.error) return state.error;
     const min = state.asOf ? Math.floor((Date.now() - state.asOf) / 60000) : 0;
-    if (state.running) return state.asOf ? (min >= 5 ? `Kalshi data ${min} min old, updating…` : '') : 'Loading Kalshi…';
-    return min >= 1 ? `Kalshi data ${min} min old` : '';
+    if (min >= 6) return `Kalshi data is ${min} min old: updates have stopped${state.error ? ' (' + state.error + ')' : ''}`;
+    if (state.error) return state.error;
+    if (state.pending) return 'Preparing Kalshi data, about 2 minutes the first time';
+    if (!state.asOf) return state.running ? 'Loading Kalshi…' : '';
+    return 'Kalshi data can be up to 5 min old';
   };
 
-  // validate a pasted key before saving it: must parse and be accepted by Kalshi
+  // validate a pasted key before saving it: must parse and be accepted by Kalshi; this also starts its updates
   async function check(acct) {
     if (!/^[0-9a-f-]{20,}$/i.test(acct.keyId || '')) throw new Error('That API key ID looks wrong.');
     try { await signingKey(acct); } catch { keys.delete(acct.pem); throw new Error("That private key couldn't be read. Paste the whole key, including the BEGIN/END lines."); }
-    return (await balances(acct)).size;
+    const j = await feedCall('POST', '', { keyId: acct.keyId, key: keyBody(acct.pem) });
+    acct.feed = j.token;
+    return j.subaccounts;
   }
 
   // links: [{ n: nick, k: keyId, p: private key body }] as base64url JSON
   const b64url = s => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const unb64url = s => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));
-  const toLink = accts => b64url(JSON.stringify(accts.map(a => ({ n: a.nick, k: a.keyId, p: String(a.pem).replace(/-----[^-]+-----/g, '').replace(/\s+/g, ''),
+  const toLink = accts => b64url(JSON.stringify(accts.map(a => ({ n: a.nick,
+    ...(a.feed ? { f: a.feed } : { k: a.keyId, p: keyBody(a.pem) }),   // the key only until the relay has given a token
     ...(a.subNames && Object.keys(a.subNames).length ? { s: a.subNames } : {}), ...(a.hiddenSubs?.length ? { h: a.hiddenSubs } : {}) }))));
-  const fromLink = s => JSON.parse(unb64url(s)).filter(a => a.k && a.p).map(a => ({
-    id: 'k' + Math.random().toString(36).slice(2, 9), nick: a.n || '', keyId: a.k, pem: `-----BEGIN PRIVATE KEY-----\n${a.p}\n-----END PRIVATE KEY-----`,
+  const fromLink = s => JSON.parse(unb64url(s)).filter(a => a.f || (a.k && a.p)).map(a => ({
+    id: 'k' + Math.random().toString(36).slice(2, 9), nick: a.n || '', ...(a.f ? { feed: a.f } : { keyId: a.k, pem: `-----BEGIN PRIVATE KEY-----\n${a.p}\n-----END PRIVATE KEY-----` }),
     subNames: a.s || {}, hiddenSubs: a.h || [],
   }));
+  // is it the same Kalshi account? (by token, or by key id where only the key is known)
+  const sameAcct = (a, b) => !!((a.feed && a.feed === b.feed) || (a.keyId && a.keyId === b.keyId));
   // The part of a link right after # lists the cards in order, a leading "-" meaning hidden:
   //   alwayshedging,kalshi,-degenindebt            usernames (or wallet addresses); "kalshi" = all subaccounts of the first key
   //   in &kalshi= ("kalshi2" the second), together and in number order. Split or reordered, each is named: kalshi.1, kalshi2.0
@@ -449,5 +485,5 @@ var KalshiClient = (() => {
   const groupHidden = (acct, subs) => { const mine = subs.filter(s => s.accountId === acct?.id); return !!(acct?.hideAll || (mine.length && mine.every(s => isHidden(acct, s.n)))); };
   const newId = () => 'k' + Math.random().toString(36).slice(2, 9);
 
-  return { summary, load, status, check, toLink, groupOf, sortKeys, acctKeys, toList, fromList, checkName, nameChecked, linkName, groupHidden, fromView, fromLink, newId, subLabel, subCaption, isHidden };
+  return { summary, load, status, check, share, unshare, sameAcct, toLink, groupOf, sortKeys, acctKeys, toList, fromList, checkName, nameChecked, linkName, groupHidden, fromView, fromLink, newId, subLabel, subCaption, isHidden };
 })();
