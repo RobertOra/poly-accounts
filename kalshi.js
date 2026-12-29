@@ -85,19 +85,44 @@ var KalshiClient = (() => {
   let busy = 0; const waiting = [];
   const slot = async () => { if (busy >= 8) await new Promise(r => waiting.push(r)); busy++; };
   const free = () => { busy--; const n = waiting.shift(); if (n) n(); };
+  // Markets are asked for in batches: every ticker wanted within the same moment goes in one request (up to 100).
+  // Combo markets only come back from a batch of their own (mve_filter=only); anything a batch misses is asked for alone.
+  let wanted = new Map();   // ticker -> the callbacks waiting for it
+  const one = async ticker => {
+    for (let i = 0; i < 4; i++) {
+      await slot();
+      try { return (await get(null, `/trade-api/v2/markets/${encodeURIComponent(ticker)}`)).market || {}; }
+      catch (e) { if (/ 404$/.test(e.message)) break; await new Promise(r => setTimeout(r, 500 * (i + 1) + Math.random() * 400)); }
+      finally { free(); }
+    }
+    return {};
+  };
+  const batch = async (tickers, combo) => {
+    for (let i = 0; i < 3; i++) {
+      try { return (await get(null, '/trade-api/v2/markets', `?limit=1000${combo ? '&mve_filter=only' : ''}&tickers=${tickers.map(encodeURIComponent).join(',')}`)).markets || []; }
+      catch { await new Promise(r => setTimeout(r, 700 * (i + 1))); }
+    }
+    return [];
+  };
+  const flush = () => {
+    const asked = wanted; wanted = new Map();
+    for (const combo of [false, true]) {
+      const all = [...asked.keys()].filter(t => t.startsWith('KXMVE') === combo).sort();   // sorted: two devices ask the same thing, so the relay can share it
+      for (let i = 0; i < all.length; i += 100) {
+        const part = all.slice(i, i + 100);
+        batch(part, combo).then(found => {
+          const got = new Map(found.map(m => [m.ticker, m]));
+          for (const t of part) {
+            const answer = got.has(t) ? Promise.resolve(got.get(t)) : one(t);
+            answer.then(m => { if (!m.title) marketCache.delete(t); asked.get(t)(m); });
+          }
+        });
+      }
+    }
+  };
   const market = ticker => {
     if (!marketCache.has(ticker)) {
-      const p = (async () => {
-        for (let i = 0; i < 6; i++) {
-          await slot();
-          try { return (await get(null, `/trade-api/v2/markets/${encodeURIComponent(ticker)}`)).market || {}; }
-          catch (e) { await new Promise(r => setTimeout(r, 500 * (i + 1) + Math.random() * 400)); }
-          finally { free(); }
-        }
-        marketCache.delete(ticker);
-        return {};
-      })();
-      marketCache.set(ticker, p);
+      marketCache.set(ticker, new Promise(done => { if (!wanted.size) setTimeout(flush, 50); wanted.set(ticker, done); }));
       setTimeout(() => marketCache.delete(ticker), 60000);
     }
     return marketCache.get(ticker);
