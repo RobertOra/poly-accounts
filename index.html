@@ -345,25 +345,17 @@
     }
   }
   const kalshi = { subs: null, error: null, byAcct: {} };
-  async function loadKalshi() {
-    if (!kAccts.length) { kalshi.subs = null; return; }
-    const errs = [];
-    await Promise.all(kAccts.map(async a => {
-      try { kalshi.byAcct[a.id] = await KalshiClient.summary(a); }
-      catch (e) { errs.push(`${a.nick}: ${e.auth ? 'key not accepted' : "didn't load"}`); }
-    }));
-    kalshi.subs = kAccts.flatMap(a => kalshi.byAcct[a.id] || []);
-    kalshi.error = errs.length ? 'Kalshi ' + errs.join(', ') : null;
-  }
+  // once loaded, the address can be written in its short form
+  const loadKalshi = force => KalshiClient.load(kalshi, () => kAccts, () => { if (!kalshi.running) syncUrl(); if (!ed.open) render(); }, force);
   let loading = false, loadingSince = 0;
   const spin = on => document.getElementById('refresh')?.classList.toggle('spin', on);
   async function refresh() {
     if ((loading && Date.now() - loadingSince < 30000) || (!accounts.length && !kAccts.length)) return;   // a stuck refresh stops blocking after 30 s
     loading = true; loadingSince = Date.now(); spin(true);
     const firstLoad = !updatedAt;
+    loadKalshi().catch(() => {});   // fills in on its own: it shares a paced queue, so the first load takes a while
     await Promise.all([
       ...shownAccounts().map(a => loadAccount(a.w).catch(() => {}).then(() => { if (firstLoad) { renderCard('p:' + a.w); if (document.querySelector('[data-ck="total"]')) renderCard('total'); } })),
-      loadKalshi().then(() => { if (firstLoad && kalshi.subs?.length) render(); }),
     ]);
     loading = false; spin(false); updatedAt = Date.now(); render();
   }
@@ -700,7 +692,7 @@
     pm += await addKeyAccounts(pkW);
     applyLayout(hash);
     syncUrl();
-    if (kn) await loadKalshi();
+    if (kn) loadKalshi(true);
     return [pm && `${pm} Polymarket account${pm > 1 ? 's' : ''}`, kn && `${kn} Kalshi account${kn > 1 ? 's' : ''}`, pk && `${pk} order key${pk > 1 ? 's' : ''}`].filter(Boolean).join(' and ');
   }
   async function resolveNames(items) {
@@ -817,7 +809,7 @@
     if (active > Math.max(0, names.length - 1)) active = Math.max(0, names.length - 1);
     $('tabs').innerHTML = names.length > 1 ? names.map((n, i) => `<button data-tab="${i}" class="${i === active ? 'on' : ''}">${esc(n)}</button>`).join('') : '';
     $('seg').innerHTML = RANGES.map(([k, l]) => `<button data-range="${k}" class="${k === range ? 'on' : ''}">${l}</button>`).join('');
-    $('updated').textContent = !names.length && !kAccts.length ? '' : (updatedAt ? 'Updated ' + ago(updatedAt / 1000) + (kalshi.error ? ' · ' + kalshi.error : '') : 'Loading…') + (hiddenCount() ? ` · ${hiddenCount()} hidden` : '');
+    $('updated').textContent = !names.length && !kAccts.length ? '' : (updatedAt ? 'Updated ' + ago(updatedAt / 1000) + (KalshiClient.status(kalshi) ? ' · ' + KalshiClient.status(kalshi) : '') : 'Loading…') + (hiddenCount() ? ` · ${hiddenCount()} hidden` : '');
     $('edit').textContent = ed.open ? 'Done' : accounts.length ? 'Edit' : 'Add';
     $('seg').parentElement.style.display = ed.open ? 'none' : '';
     $('tabs').style.display = ed.open ? 'none' : '';
@@ -872,7 +864,7 @@
       try {
         await KalshiClient.check(acct);
         kAccts = kAccts.filter(x => x.keyId !== acct.keyId); kAccts.push(acct); saveK();
-        ed.kbusy = false; await loadKalshi(); render();
+        ed.kbusy = false; loadKalshi(true); render();
       } catch (err) {
         ed.kbusy = false; ed.kmsg = err.auth ? 'Kalshi did not accept that key. Check the key ID and private key.' : (err.message || "Couldn't reach Kalshi."); render();
         $('knick').value = keep.nick; $('kid').value = keep.kid; $('kpem').value = keep.pem;
@@ -1043,7 +1035,7 @@
   // (the page's own address rewrites use replaceState, which doesn't fire this)
   window.addEventListener('hashchange', () => location.reload());
   setInterval(() => { if (!document.hidden) refresh(); }, 60000);
-  setInterval(() => { if (updatedAt && !ed.open) $('updated').textContent = 'Updated ' + ago(updatedAt / 1000); }, 15000);
+  setInterval(() => { if (updatedAt && !ed.open) $('updated').textContent = 'Updated ' + ago(updatedAt / 1000) + (KalshiClient.status(kalshi) ? ' · ' + KalshiClient.status(kalshi) : ''); }, 15000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - updatedAt > 20000) refresh(); });
 })();
 </script>
