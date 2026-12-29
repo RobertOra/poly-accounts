@@ -259,6 +259,19 @@ var KalshiClient = (() => {
     id: 'k' + Math.random().toString(36).slice(2, 9), nick: a.n || '', keyId: a.k, pem: `-----BEGIN PRIVATE KEY-----\n${a.p}\n-----END PRIVATE KEY-----`,
     subNames: a.s || {}, hiddenSubs: a.h || [],
   }));
+  // Card layout carried in the phone link (&view=): hidden Polymarket wallets, card order, whether "All accounts" is hidden. No secrets.
+  // A Kalshi account's local id differs on every device, so its cards travel under the start of its key ID instead.
+  const toView = ({ hidden, order, totalHidden }, accts) => b64url(JSON.stringify({ h: hidden, t: totalHidden ? 1 : 0, o: order.map(key => {
+    const m = key.match(/^k:(.+):(\d+)$/), a = m && accts.find(x => x.id === m[1]);
+    return a ? `k:${a.keyId.slice(0, 8)}:${m[2]}` : key;
+  }) }));
+  const fromView = (s, accts) => {
+    const v = JSON.parse(unb64url(s));
+    return { hidden: v.h || [], totalHidden: !!v.t, order: (v.o || []).map(key => {
+      const m = key.match(/^k:(.+):(\d+)$/), a = m && accts.find(x => x.keyId.slice(0, 8) === m[1]);
+      return a ? `k:${a.id}:${m[2]}` : key;
+    }) };
+  };
   // card label for a subaccount: its own name if renamed, else "Nick · Sub n"
   const subLabel = (acct, n) => acct?.subNames?.[n] || `${acct?.nick || 'Kalshi'} · Sub ${n}${n === 0 ? ' (primary)' : ''}`;
   // "Kalshi · Main · sub 1", or "Kalshi · sub 1" when the account has no nickname
@@ -266,5 +279,5 @@ var KalshiClient = (() => {
   const isHidden = (acct, n) => !!acct?.hiddenSubs?.includes(n);
   const newId = () => 'k' + Math.random().toString(36).slice(2, 9);
 
-  return { summary, check, toLink, fromLink, newId, subLabel, subCaption, isHidden };
+  return { summary, check, toLink, toView, fromView, fromLink, newId, subLabel, subCaption, isHidden };
 })();

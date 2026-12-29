@@ -146,7 +146,7 @@
 </div>
 <div class="updated" id="updated"></div>
 <main id="main"></main>
-<script src="kalshi.js?v=995345ff16"></script>
+<script src="kalshi.js?v=ded8a5e356"></script>
 <script src="polyorders.js?v=90aa1ae692"></script>
 <script>
 { const f = window.fetch.bind(window); window.fetch = (u, o = {}) => f(u, { ...o, signal: o.signal || AbortSignal.timeout(15000) }); }
@@ -229,7 +229,24 @@
   const hasKeys = () => kAccts.length > 0 || Object.keys(linkPolyKeys()).length > 0;
   const shareLink = withKeys => location.origin + location.pathname + '#' + pmInOrder().map(a => a.u || a.w).join(',')
     + (withKeys && kAccts.length ? '&kalshi=' + KalshiClient.toLink(kAccts) : '')
-    + (withKeys && Object.keys(linkPolyKeys()).length ? '&poly=' + PolyOrders.toLink(linkPolyKeys()) : '');
+    + (withKeys && Object.keys(linkPolyKeys()).length ? '&poly=' + PolyOrders.toLink(linkPolyKeys()) : '')
+    + '&view=' + KalshiClient.toView({ hidden: accounts.filter(a => a.h).map(a => a.w), totalHidden,
+      order: kAccts.length && !kalshi.subs ? cardOrder : allItems().map(x => x.key) }, kAccts);
+  // A link's &view= says which cards are hidden and their order: opening or pasting it replaces this device's choices.
+  const viewIn = hash => String(hash).match(/[#&]view=([A-Za-z0-9_-]+)/)?.[1] || '';
+  const linkView = viewIn(location.hash);   // read now: the address is rewritten without it
+  function applyView(raw) {
+    if (!raw) return;
+    try {
+      const v = KalshiClient.fromView(raw, kAccts), hide = new Set(v.hidden);
+      accounts = accounts.map(a => { const { h, ...rest } = a; return hide.has(a.w) ? { ...rest, h: true } : rest; }); saveAccounts();
+      totalHidden = v.totalHidden; store.set('totalHidden', totalHidden);
+      if (v.order.length) { cardOrder = v.order; store.set('cardOrder', cardOrder); syncUrl(); }
+      store.set('importedView', raw);
+    } catch {}
+  }
+  // at startup, only a link not applied before: reopening a bookmark must not undo changes made here since
+  const applyNewView = () => { if (linkView !== store.get('importedView', '')) applyView(linkView); };
   function syncUrl() {
     const names = pmInOrder().map(a => a.u || a.w).join(',');
     const target = location.pathname + (names ? '#' + names : '');   // keys (Kalshi, Polymarket read-only) never stay in the address bar
@@ -659,6 +676,7 @@
       accounts = list.map(a => (wasHidden.has(a.w) ? { ...a, h: true } : a)); saveAccounts(); pm = list.length;
     }
     pm += await addKeyAccounts(pkW);
+    applyView(viewIn(hash));
     if (kn) await loadKalshi();
     return [pm && `${pm} Polymarket account${pm > 1 ? 's' : ''}`, kn && `${kn} Kalshi account${kn > 1 ? 's' : ''}`, pk && `${pk} order key${pk > 1 ? 's' : ''}`].filter(Boolean).join(' and ');
   }
@@ -992,9 +1010,10 @@
         accounts = list.map(a => (wasHidden.has(a.w) ? { ...a, h: true } : a)); saveAccounts();
       }
       await addKeyAccounts(linkKeyWallets);
+      applyNewView();
       render(); refresh();
     });
-  } else { addKeyAccounts(linkKeyWallets).finally(() => { if (accounts.length) syncUrl(); render(); refresh(); }); }
+  } else { addKeyAccounts(linkKeyWallets).finally(() => { applyNewView(); if (accounts.length) syncUrl(); render(); refresh(); }); }
   setInterval(() => { if (!document.hidden) refresh(); }, 60000);
   setInterval(() => { if (updatedAt && !ed.open) $('updated').textContent = 'Updated ' + ago(updatedAt / 1000); }, 15000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - updatedAt > 20000) refresh(); });
