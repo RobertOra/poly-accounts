@@ -146,7 +146,7 @@
 </div>
 <div class="updated" id="updated"></div>
 <main id="main"></main>
-<script src="kalshi.js?v=95506933d4"></script>
+<script src="kalshi.js?v=ae5e87403f"></script>
 <script src="polyorders.js?v=f4def7964c"></script>
 <script>
 { const f = window.fetch.bind(window); window.fetch = (u, o = {}) => f(u, { ...o, signal: o.signal || AbortSignal.timeout(15000) }); }
@@ -810,7 +810,7 @@
     if (active > Math.max(0, names.length - 1)) active = Math.max(0, names.length - 1);
     $('tabs').innerHTML = names.length > 1 ? names.map((n, i) => `<button data-tab="${i}" class="${i === active ? 'on' : ''}">${esc(n)}</button>`).join('') : '';
     $('seg').innerHTML = RANGES.map(([k, l]) => `<button data-range="${k}" class="${k === range ? 'on' : ''}">${l}</button>`).join('');
-    $('updated').textContent = !names.length && !kAccts.length ? '' : (updatedAt ? 'Updated ' + ago(updatedAt / 1000) + (KalshiClient.status(kalshi) ? ' · ' + KalshiClient.status(kalshi) : '') : 'Loading…') + (hiddenCount() ? ` · ${hiddenCount()} hidden` : '');
+    $('updated').textContent = !names.length && !kAccts.length ? '' : (updatedAt ? 'Updated ' + ago(updatedAt / 1000) + (KalshiClient.status(kalshi, Object.keys(linkPolyKeys()).length > 0) ? ' · ' + KalshiClient.status(kalshi, Object.keys(linkPolyKeys()).length > 0) : '') : 'Loading…') + (hiddenCount() ? ` · ${hiddenCount()} hidden` : '');
     $('edit').textContent = ed.open ? 'Done' : accounts.length ? 'Edit' : 'Add';
     $('seg').parentElement.style.display = ed.open ? 'none' : '';
     $('tabs').style.display = ed.open ? 'none' : '';
@@ -1056,7 +1056,7 @@
   // (the page's own address rewrites use replaceState, which doesn't fire this)
   window.addEventListener('hashchange', () => location.reload());
   setInterval(() => { if (!document.hidden) refresh(); }, 60000);
-  setInterval(() => { if (updatedAt && !ed.open) $('updated').textContent = 'Updated ' + ago(updatedAt / 1000) + (KalshiClient.status(kalshi) ? ' · ' + KalshiClient.status(kalshi) : ''); }, 15000);
+  setInterval(() => { if (updatedAt && !ed.open) $('updated').textContent = 'Updated ' + ago(updatedAt / 1000) + (KalshiClient.status(kalshi, Object.keys(linkPolyKeys()).length > 0) ? ' · ' + KalshiClient.status(kalshi, Object.keys(linkPolyKeys()).length > 0) : ''); }, 15000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - updatedAt > 20000) refresh(); });
 })();
 </script>
