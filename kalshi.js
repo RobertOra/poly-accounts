@@ -331,17 +331,40 @@ var KalshiClient = (() => {
   const b64url = s => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const unb64url = s => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));
   const toLink = accts => b64url(JSON.stringify(accts.map(a => ({ n: a.nick, k: a.keyId, p: String(a.pem).replace(/-----[^-]+-----/g, '').replace(/\s+/g, ''),
-    ...(a.subNames && Object.keys(a.subNames).length ? { s: a.subNames } : {}), ...(a.hiddenSubs?.length ? { h: a.hiddenSubs } : {}) }))));
+    ...(a.subNames && Object.keys(a.subNames).length ? { s: a.subNames } : {}) }))));   // hidden subaccounts are in the list (toList)
   const fromLink = s => JSON.parse(unb64url(s)).filter(a => a.k && a.p).map(a => ({
     id: 'k' + Math.random().toString(36).slice(2, 9), nick: a.n || '', keyId: a.k, pem: `-----BEGIN PRIVATE KEY-----\n${a.p}\n-----END PRIVATE KEY-----`,
     subNames: a.s || {}, hiddenSubs: a.h || [],
   }));
-  // Card layout carried in the phone link (&view=): hidden Polymarket wallets, card order, whether "All accounts" is hidden. No secrets.
-  // A Kalshi account's local id differs on every device, so its cards travel under the start of its key ID instead.
-  const toView = ({ hidden, order, totalHidden }, accts) => b64url(JSON.stringify({ h: hidden, t: totalHidden ? 1 : 0, o: order.map(key => {
-    const m = key.match(/^k:(.+):(\d+)$/), a = m && accts.find(x => x.id === m[1]);
-    return a ? `k:${a.keyId.slice(0, 8)}:${m[2]}` : key;
-  }) }));
+  // The part of a link right after # lists the cards in order, a leading "-" meaning hidden:
+  //   all,0xabc...,-0xdef...,k1.0,-k1.2      all = "All accounts", k1.2 = subaccount 2 of the first key in &kalshi=
+  // Card keys inside the pages are 'total', 'p:<wallet>' and 'k:<account id>:<sub>'.
+  const toList = (keys, hidden, accts) => keys.map(key => {
+    const m = key.match(/^k:(.+):(\d+)$/), i = m ? accts.findIndex(a => a.id === m[1]) : -1;
+    const text = key === 'total' ? 'all' : m ? (i < 0 ? '' : `k${i + 1}.${m[2]}`) : key.slice(2);
+    return text && (hidden(key) ? '-' : '') + text;
+  }).filter(Boolean).join(',');
+  // -> [{ hidden, total } | { hidden, k (1 = first key), n } | { hidden, name (wallet or username) }]
+  const fromList = hash => {
+    const raw = decodeURIComponent(String(hash || '').replace(/^[^#]*#/, '')).split('&')[0];
+    if (/^(import|k|kalshi|poly|view)=/.test(raw)) return [];
+    return raw.split(',').map(x => x.trim()).filter(Boolean).map(x => {
+      const hidden = x.startsWith('-'), t = x.replace(/^-/, '').replace(/^@/, ''), m = t.match(/^k(\d+)\.(\d+)$/);
+      return t === 'all' ? { hidden, total: true } : m ? { hidden, k: +m[1], n: +m[2] } : { hidden, name: t };
+    });
+  };
+  // Card order to write out. `shown` is every card that exists now. Until Kalshi has loaded, its cards don't all exist, so the
+  // saved order is kept and the hidden subaccounts are added, rather than losing them.
+  const linkOrder = (shown, saved, accts, loaded) => {
+    if (!accts.length || loaded) return shown;
+    const known = k => k === 'total' || (k.startsWith('p:') ? shown.includes(k) : accts.some(a => a.id === k.split(':')[1]));
+    const out = saved.filter(known);
+    for (const k of [...shown, ...accts.flatMap(a => (a.hiddenSubs || []).map(n => `k:${a.id}:${n}`))]) {
+      if (!out.includes(k)) out[k === 'total' ? 'unshift' : 'push'](k);
+    }
+    return out;
+  };
+  // &view= is how older links carried order and hidden accounts; still read, no longer written
   const fromView = (s, accts) => {
     const v = JSON.parse(unb64url(s));
     return { hidden: v.h || [], totalHidden: !!v.t, order: (v.o || []).map(key => {
@@ -356,5 +379,5 @@ var KalshiClient = (() => {
   const isHidden = (acct, n) => !!acct?.hiddenSubs?.includes(n);
   const newId = () => 'k' + Math.random().toString(36).slice(2, 9);
 
-  return { summary, load, status, check, toLink, toView, fromView, fromLink, newId, subLabel, subCaption, isHidden };
+  return { summary, load, status, check, toLink, toList, fromList, linkOrder, fromView, fromLink, newId, subLabel, subCaption, isHidden };
 })();

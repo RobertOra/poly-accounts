@@ -146,7 +146,7 @@
 </div>
 <div class="updated" id="updated"></div>
 <main id="main"></main>
-<script src="kalshi.js?v=d500d0c281"></script>
+<script src="kalshi.js?v=93dde89029"></script>
 <script src="polyorders.js?v=90aa1ae692"></script>
 <script>
 { const f = window.fetch.bind(window); window.fetch = (u, o = {}) => f(u, { ...o, signal: o.signal || AbortSignal.timeout(15000) }); }
@@ -202,32 +202,59 @@
     if (missing.length) saveAccounts();
     return missing.length;
   }
+  // the accounts (wallets or usernames) named in the list; its other entries are cards, not accounts
   const listFromHash = h => {
-    const raw = decodeURIComponent(String(h || '').replace(/^.*#/, '')).split('&')[0];
-    if (!raw || raw.startsWith('import=') || raw.startsWith('k=') || raw.startsWith('kalshi=') || raw.startsWith('poly=')) return null;
-    const items = raw.split(',').map(x => x.trim().replace(/^@/, '')).filter(Boolean);
+    const items = KalshiClient.fromList(h).filter(x => x.name).map(x => x.name);
     return items.length && items.every(x => /^(0x[0-9a-fA-F]{40}|[A-Za-z0-9_.-]{1,64})$/.test(x)) ? items : null;
   };
   const pmInOrder = () => { try { return allItems().filter(x => x.type === 'pm').map(x => x.a); } catch { return accounts; } };
   const linkPolyKeys = () => Object.fromEntries(Object.entries(polyKeys).filter(([w]) => accounts.some(a => a.w === w)));
   const hasKeys = () => kAccts.length > 0 || Object.keys(linkPolyKeys()).length > 0;
-  const shareLink = withKeys => location.origin + location.pathname + '#' + pmInOrder().map(a => a.w).join(',')
-    + (withKeys && kAccts.length ? '&kalshi=' + KalshiClient.toLink(kAccts) : '')
-    + (withKeys && Object.keys(linkPolyKeys()).length ? '&poly=' + PolyOrders.toLink(linkPolyKeys()) : '')
-    + '&view=' + KalshiClient.toView({ hidden: accounts.filter(a => a.h).map(a => a.w), totalHidden,
-      // while Kalshi is still loading not every card exists yet, so keep the saved order rather than drop the missing ones
-      order: kAccts.length && !kalshi.loadedAt ? cardOrder : allItems().map(x => x.key) }, kAccts);
-  // A link's &view= says which cards are hidden and their order.
-  const viewIn = hash => String(hash).match(/[#&]view=([A-Za-z0-9_-]+)/)?.[1] || '';
-  function applyView(raw) {
-    if (!raw) return;
-    try {
-      const v = KalshiClient.fromView(raw, kAccts), hide = new Set(v.hidden);
-      accounts = accounts.map(a => { const { h, ...rest } = a; return hide.has(a.w) ? { ...rest, h: true } : rest; }); saveAccounts();
-      totalHidden = v.totalHidden;
-      if (v.order.length) cardOrder = v.order;
-      syncUrl();
-    } catch {}
+  const isHiddenKey = key => {
+    if (key === 'total') return totalHidden;
+    if (key.startsWith('p:')) return !!accounts.find(a => a.w === key.slice(2))?.h;
+    const [, id, n] = key.split(':');
+    return KalshiClient.isHidden(kAccts.find(k => k.id === id), +n);
+  };
+  const shareLink = withKeys => {
+    const keys = KalshiClient.linkOrder(allItems().map(x => x.key), cardOrder, kAccts, !!kalshi.loadedAt);
+    return location.origin + location.pathname
+      + '#' + KalshiClient.toList(withKeys ? keys : keys.filter(k => !k.startsWith('k:')), isHiddenKey, kAccts)
+      + (withKeys && kAccts.length ? '&kalshi=' + KalshiClient.toLink(kAccts) : '')
+      + (withKeys && Object.keys(linkPolyKeys()).length ? '&poly=' + PolyOrders.toLink(linkPolyKeys()) : '');
+  };
+  // Set which cards are hidden and their order from a link: its list, or the &view= of an older link.
+  function applyLayout(hash) {
+    const list = KalshiClient.fromList(hash);
+    let linked = [];
+    try { const m = String(hash).match(/[#&]kalshi=([A-Za-z0-9_-]+)/); if (m) linked = KalshiClient.fromLink(m[1]); } catch {}
+    const old = String(hash).match(/[#&]view=([A-Za-z0-9_-]+)/)?.[1];
+    const order = [], hide = new Set();
+    for (const x of list) {
+      let key = null;
+      if (x.total) key = 'total';
+      else if (x.k) {   // the k-th key in this link, whatever its place among the keys already here
+        const acct = linked[x.k - 1] ? kAccts.find(k => k.keyId === linked[x.k - 1].keyId) : kAccts[x.k - 1];
+        if (acct) {
+          key = `k:${acct.id}:${x.n}`;
+          if (!old) acct.hiddenSubs = [...(acct.hiddenSubs || []).filter(n => n !== x.n), ...(x.hidden ? [x.n] : [])];
+        }
+      } else {
+        const t = x.name.toLowerCase(), a = accounts.find(a => a.w === t || (a.u || '').toLowerCase() === t);
+        if (a) key = 'p:' + a.w;
+      }
+      if (key) { order.push(key); if (x.hidden) hide.add(key); }
+    }
+    if (old) {
+      try {
+        const v = KalshiClient.fromView(old, kAccts);
+        hide.clear(); v.hidden.forEach(w => hide.add('p:' + w)); if (v.totalHidden) hide.add('total');
+        if (v.order.length) order.splice(0, order.length, ...v.order);
+      } catch {}
+    }
+    if (!order.length) return;
+    cardOrder = order; totalHidden = hide.has('total');
+    accounts = accounts.map(a => { const { h, ...rest } = a; return hide.has('p:' + a.w) ? { ...rest, h: true } : rest; });
   }
   // the address always holds the whole setup, so bookmarking it (or adding it to the home screen) keeps everything
   function syncUrl() {
@@ -662,7 +689,8 @@
       accounts = list.map(a => (wasHidden.has(a.w) ? { ...a, h: true } : a)); saveAccounts(); pm = list.length;
     }
     pm += await addKeyAccounts(pkW);
-    applyView(viewIn(hash));
+    applyLayout(hash);
+    syncUrl();
     if (kn) await loadKalshi();
     return [pm && `${pm} Polymarket account${pm > 1 ? 's' : ''}`, kn && `${kn} Kalshi account${kn > 1 ? 's' : ''}`, pk && `${pk} order key${pk > 1 ? 's' : ''}`].filter(Boolean).join(' and ');
   }
@@ -992,11 +1020,11 @@
   });
 
   (async () => {
-    const view = viewIn(location.hash), legacy = importList(location.hash), names = listFromHash(location.hash);
+    const opened = location.hash, legacy = importList(location.hash), names = listFromHash(location.hash);
     if (names) $('main').innerHTML = '<div class="none">Finding accounts…</div>';
     accounts = legacy || (names ? await resolveNames(names) : []);
     await addKeyAccounts(linkKeyWallets);
-    applyView(view);
+    applyLayout(opened);
     // if nothing in the list could be looked up, leave the address alone so a reload can try again
     ready = !(names && !accounts.length);
     syncUrl(); render(); refresh();
