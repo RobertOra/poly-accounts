@@ -752,8 +752,8 @@
           <div class="t"><div class="a">${esc(k.nick || 'Kalshi')}</div><div class="b">Kalshi · loading subaccounts…</div></div>
           <button class="ebtn del" data-kdel="${k.id}" aria-label="Remove Kalshi account"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 5l10 10M15 5L5 15"/></svg></button></div>`).join('')}
       ${accounts.length || kAccts.length ? `<button class="pick" data-copy="plain" style="margin-top:12px;width:100%;height:42px">${ed.copied === 'plain' ? 'Link copied' : 'Copy link'}</button>
-        ${hasKeys() ? `<button class="pick" data-copy="kalshi" style="margin-top:8px;width:100%;height:42px;background:var(--chip);color:var(--fg)">${ed.copied === 'kalshi' ? 'Link copied' : 'Copy link with read-only keys'}</button>` : ''}
-        <div class="hint2">Open the copied link on another device (or after reinstalling) to get the same accounts.${hasKeys() ? ' The second link also carries your read-only keys (Kalshi, and Polymarket for resting orders); only send it to yourself.' : ''}</div>` : ''}
+        ${hasKeys() ? `<button class="pick" data-copy="kalshi" style="margin-top:8px;width:100%;height:42px;background:var(--chip);color:var(--fg)">${ed.copied === 'kalshi' ? 'Link copied' : 'Copy link with Kalshi and orders'}</button>` : ''}
+        <div class="hint2">Open the copied link on another device (or after reinstalling) to get the same accounts.${hasKeys() ? ' The second link also shows your Kalshi cards and resting orders.' : ''}</div>` : ''}
       <h2>Add a Polymarket account</h2>
       <form class="addbox" id="addform"><input id="addq" placeholder="Username, wallet, or a poly-accounts link" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
         <button type="submit">${ed.busy ? '…' : 'Find'}</button></form>
