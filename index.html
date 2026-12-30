@@ -96,7 +96,13 @@
   .orders-toggle i { font-style:normal; color:var(--faint); }
   .orderlist { padding-bottom:6px; }
   .cutnote { font-size:12px; color:var(--faint); text-align:center; padding:10px 14px 14px; }
-  .rows.scroll { overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
+  /* every card is the same height; whatever is left under the numbers scrolls */
+  .col { display:flex; flex-direction:column; height:var(--cardh, 760px); }
+  .col > * { flex-shrink:0; }
+  .col > .rows { flex:1 1 0; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; }
+  /* opening the resting orders shows them in place of the chart and list */
+  .col > .orderlist { flex:1 1 0; min-height:0; overflow-y:auto; }
+  .col > .orderlist ~ .chart, .col > .orderlist ~ .sec, .col > .orderlist ~ .rows { display:none; }
   .rewards .note { font-weight:400; color:var(--faint); margin-left:6px; font-size:12px; }
   .mi.glyph { display:inline-flex; align-items:center; justify-content:center; color:var(--up); background:color-mix(in srgb, var(--up) 14%, transparent); }
   .up { color:var(--up); } .down { color:var(--down); }
@@ -318,12 +324,12 @@
 
   // ---- data ----
   const ordersBusy = {};
-  const data = {}, ui = { allPos: {}, moreAct: {}, orders: {}, view: store.get('view', 'positions') };
+  const data = {}, ui = { shown: {}, orders: {}, view: store.get('view', 'positions') };
   let updatedAt = 0;
   async function loadAccount(w) {
     const d = data[w] || (data[w] = {});
     const res = await Promise.allSettled([get(`/value?user=${w}`), get(`/user-pnl?user=${w}&interval=all`), loadPositions(w),   // every range is cut from the all-time history (pnlStats)
-      get(`/activity?user=${w}&limit=${ui.moreAct[w] ? 40 : ROWS + 1}`), getCash(w), loadRewards(w)]);
+      get(`/activity?user=${w}&limit=50`), getCash(w), loadRewards(w)]);
     const [value, pnl, positions, activity, cash, rewards] = res;
     if (rewards.status === 'fulfilled') d.rewards = rewards.value;
     if (value.status === 'fulfilled') d.value = value.value?.value;
@@ -451,19 +457,16 @@
         <div class="stat"><div class="k">P&amp;L (${rangeLabel})</div><div class="v ${tone(change)}">${d.pnl ? usd(change, true) : '…'}</div></div>
         <div class="stat"><div class="k">Open positions</div><div class="v">${d.positions ? pos.length : '…'}</div></div>
       </div>
-      ${d.rewards?.length ? `<div class="rewards">Rewards (${rangeLabel}) <span class="${tone(rewardsInRange)}">${usd(rewardsInRange, true)}</span><span class="note">included in P&amp;L</span></div>` : ''}
+      ${Math.abs(rewardsInRange) >= 0.005 ? `<div class="rewards">Rewards (${rangeLabel}) <span class="${tone(rewardsInRange)}">${usd(rewardsInRange, true)}</span><span class="note">included in P&amp;L</span></div>` : ''}
       ${pmOrders(a.w, d)}
       ${d.pnl ? chart(series, a.w, change) : '<div class="empty">Loading…</div>'}
       ${d.error ? `<div class="err">${esc(d.error)}</div>` : ''}
       <div class="sec"><div class="seg sm">
           <button data-view="positions" class="${ui.view === 'positions' ? 'on' : ''}">Positions</button>
-          <button data-view="activity" class="${ui.view === 'activity' ? 'on' : ''}">Activity</button></div>
-        ${ui.view === 'positions'
-          ? (pos.length > ROWS ? `<button class="more" data-allpos="${a.w}">${ui.allPos[a.w] ? 'Show less' : `Show all ${pos.length}`}</button>` : '')
-          : (d.activity?.length > ROWS ? `<button class="more" data-moreact="${a.w}">${ui.moreAct[a.w] ? 'Show less' : 'Show more'}</button>` : '')}</div>
-      <div class="rows${((ui.view === 'positions') ? ui.allPos[a.w] : ui.moreAct[a.w]) ? ' scroll' : ''}" data-v="${ui.view}">${ui.view === 'positions'
-        ? (d.positions ? (pos.length ? (ui.allPos[a.w] ? pos : pos.slice(0, ROWS)).map(positionRow).join('') : '<div class="empty">No open positions.</div>') : '<div class="empty">Loading…</div>')
-        : (d.activity ? (d.activity.length ? (ui.moreAct[a.w] ? d.activity : d.activity.slice(0, ROWS)).map(activityRow).join('') + (ui.moreAct[a.w] && d.activity.length >= 40 ? cutNote(d.activity.length) : '') : '<div class="empty">No activity yet.</div>') : '<div class="empty">Loading…</div>')}</div>
+          <button data-view="activity" class="${ui.view === 'activity' ? 'on' : ''}">Activity</button></div></div>
+      <div class="rows scroll" data-v="${ui.view}" data-list="p:${a.w}|${ui.view}">${ui.view === 'positions'
+        ? (d.positions ? (pos.length ? listHtml(`p:${a.w}|positions`, pos, positionRow) : '<div class="empty">No open positions.</div>') : '<div class="empty">Loading…</div>')
+        : (d.activity ? (d.activity.length ? listHtml(`p:${a.w}|activity`, d.activity, activityRow, d.activity.length >= 50 ? cutNote(d.activity.length) : '') : '<div class="empty">No activity yet.</div>') : '<div class="empty">Loading…</div>')}</div>
     </section>`;
   }
   const seriesMap = {};
@@ -526,21 +529,21 @@
   }
   const cutNote = (n, hidden, plus) => `<div class="cutnote">Showing the latest ${n}${hidden ? ' · ' + (plus || hidden > 2000 ? '2,000+' : hidden.toLocaleString('en-US')) + ' older not shown' : ' · older activity not shown'}</div>`;
   // A redraw replaces every card's HTML, which would send each expanded list back to the top. Remember them and put them back.
-  // An expanded list keeps the height of the collapsed one (its first n rows), so "Show more" adds scrolling, not card size.
-  const fitRows = (box, n, prop) => box.querySelectorAll('.rows.scroll').forEach(r => {
-    r.style[prop] = '';
-    const rows = [...r.children].filter(c => !c.classList.contains('cutnote'));
-    if (rows.length > n) r.style[prop] = Math.ceil(rows[n - 1].getBoundingClientRect().bottom - r.getBoundingClientRect().top + r.scrollTop) + 'px';
-  });
-  // The resting-orders dropdown scrolls the same way: its first n rows set its height, the rest scroll inside it.
-  const fitOrders = (box, n) => box.querySelectorAll('.orderlist').forEach(r => {
-    r.style.maxHeight = ''; r.style.overflowY = ''; r.style.overscrollBehavior = '';
-    const rows = [...r.children].filter(c => !c.classList.contains('cutnote'));
-    if (rows.length > n) {
-      r.style.maxHeight = Math.ceil(rows[n - 1].getBoundingClientRect().bottom - r.getBoundingClientRect().top + r.scrollTop) + 'px';
-      r.style.overflowY = 'auto'; r.style.overscrollBehavior = 'contain';
-    }
-  });
+  // Lists always scroll inside their card. Long ones are drawn 40 rows at a time, more as you scroll near the end.
+  const STEP = 40, lists = new Map();   // list id -> { items, row, tail }
+  const listHtml = (id, items, row, tail = '') => {
+    lists.set(id, { items, row, tail });
+    const n = ui.shown[id] || STEP;
+    return items.slice(0, n).map(x => row(x)).join('') + (n >= items.length ? tail : '');
+  };
+  document.addEventListener('scroll', e => {
+    const box = e.target, list = box.classList?.contains('rows') && lists.get(box.dataset.list);
+    if (!list) return;
+    const n = ui.shown[box.dataset.list] || STEP;
+    if (n >= list.items.length || box.scrollTop + box.clientHeight < box.scrollHeight - 300) return;
+    box.insertAdjacentHTML('beforeend', list.items.slice(n, n + STEP).map(x => list.row(x)).join('') + (n + STEP >= list.items.length ? list.tail : ''));
+    ui.shown[box.dataset.list] = n + STEP;
+  }, true);
   const keepScroll = box => {
     const id = r => { const c = r.closest('[data-key],[data-ck]'); return c ? (c.dataset.key || c.dataset.ck) + '|' + r.dataset.v : ''; };
     const m = new Map();
@@ -582,7 +585,7 @@
         <div class="stat"><div class="k">P&amp;L (${rangeLabel})</div><div class="v ${tone(realized)}">${usd(realized, true)}</div></div>
         <div class="stat"><div class="k">Open positions</div><div class="v">${s.positions.length}</div></div>
       </div>
-      ${s.rewards?.length ? `<div class="rewards">Rewards (${rangeLabel}) <span class="${tone(rewardsInRange)}">${usd(rewardsInRange, true)}</span><span class="note">included in P&amp;L</span></div>` : ''}
+      ${Math.abs(rewardsInRange) >= 0.005 ? `<div class="rewards">Rewards (${rangeLabel}) <span class="${tone(rewardsInRange)}">${usd(rewardsInRange, true)}</span><span class="note">included in P&amp;L</span></div>` : ''}
       ${tradesLine(s, rangeLabel)}
       ${s.positions.length ? `<div class="rewards">Open positions <span class="${tone(open)}">${usd(open, true)}</span><span class="note">at today's prices, not in P&amp;L</span></div>` : ''}
       ${s.orders ? `<button class="rewards orders-toggle" data-orders="${key}">Resting orders: <span>${s.orders}</span>${s.orderList?.length ? ` · <span>${usd(s.orderList.reduce((t, o) => t + (o.cash ?? o.remaining * o.price), 0))}</span>` : ''} <i>${ui.orders[key] ? '▾' : '▸'}</i></button>
@@ -592,13 +595,10 @@
       ${chart(series, key, realized)}
       <div class="sec"><div class="seg sm">
           <button data-view="positions" class="${ui.view === 'positions' ? 'on' : ''}">Positions</button>
-          <button data-view="activity" class="${ui.view === 'activity' ? 'on' : ''}">Activity</button></div>
-        ${ui.view === 'positions'
-          ? (s.positions.length > ROWS ? `<button class="more" data-allpos="${key}">${ui.allPos[key] ? 'Show less' : `Show all ${s.positions.length}`}</button>` : '')
-          : (acts.length > ROWS ? `<button class="more" data-moreact="${key}">${ui.moreAct[key] ? 'Show less' : 'Show more'}</button>` : '')}</div>
-      <div class="rows${((ui.view === 'positions') ? ui.allPos[key] : ui.moreAct[key]) ? ' scroll' : ''}" data-v="${ui.view}">${ui.view === 'positions'
-        ? (s.positions.length ? (ui.allPos[key] ? s.positions : s.positions.slice(0, ROWS)).map(kPositionRow).join('') : '<div class="empty">No open positions.</div>')
-        : (acts.length ? (ui.moreAct[key] ? acts : acts.slice(0, ROWS)).map(kActivityRow).join('') + (ui.moreAct[key] && actsHidden > 0 ? cutNote(acts.length, actsHidden, s.fillsCapped) : '') : '<div class="empty">No activity yet.</div>')}</div>
+          <button data-view="activity" class="${ui.view === 'activity' ? 'on' : ''}">Activity</button></div></div>
+      <div class="rows scroll" data-v="${ui.view}" data-list="k:${key}|${ui.view}">${ui.view === 'positions'
+        ? (s.positions.length ? listHtml(`k:${key}|positions`, s.positions, kPositionRow) : '<div class="empty">No open positions.</div>')
+        : (acts.length ? listHtml(`k:${key}|activity`, acts, kActivityRow, actsHidden > 0 ? cutNote(acts.length, actsHidden, s.fillsCapped) : '') : '<div class="empty">No activity yet.</div>')}</div>
     </section>`;
   }
   // all cards in display order: Polymarket accounts, then Kalshi subaccounts
@@ -640,9 +640,9 @@
       ${notes ? `<div class="rewards"><span class="note" style="margin:0">${notes}</span></div>` : ''}
       ${series ? chart(series, 'total', pnl) : ''}
       <div class="sec"><span>Accounts</span></div>
-      ${parts.map(p => `<button class="row acctrow" data-goto="${p.key}">${p.av}
+      <div class="rows scroll" data-v="accounts">${parts.map(p => `<button class="row acctrow" data-goto="${p.key}">${p.av}
           <div class="t"><div class="a">${esc(p.name)}</div><div class="b">${p.port != null && total ? Math.round((p.port / total) * 100) + '% of total' : '…'}</div></div>
-          <div class="r"><div class="a">${p.port != null ? usd(p.port) : '…'}</div><div class="b ${tone(p.pnl)}">${p.pnl != null ? usd(p.pnl, true) : ''}</div></div></button>`).join('')}
+          <div class="r"><div class="a">${p.port != null ? usd(p.port) : '…'}</div><div class="b ${tone(p.pnl)}">${p.pnl != null ? usd(p.pnl, true) : ''}</div></div></button>`).join('')}</div>
     </section>`;
   }
   const cardCount = () => cardNames().length;
@@ -776,11 +776,16 @@
     const box = el.parentElement;   // el is detached once replaced, so grab its parent first
     const restoreRows = keepScroll(box);
     el.replaceWith(t.content.firstElementChild);
-    fitOrders(box, ROWS);
-    fitRows(box, ROWS, 'maxHeight');
     restoreRows();
   }
   const listEl = () => document.querySelector('.list');
+  // on a phone a card fills the screen below the header, so its list is the only thing that scrolls up and down
+  function sizeCards() {
+    const l = listEl();
+    const room = l && matchMedia('(max-width: 700px)').matches ? Math.max(620, innerHeight - (l.getBoundingClientRect().top + scrollY) - 24) : 0;
+    if (room) document.documentElement.style.setProperty('--cardh', room + 'px'); else document.documentElement.style.removeProperty('--cardh');
+  }
+  addEventListener('resize', sizeCards);
   let jumping = false;
   const isCarousel = () => matchMedia('(max-width: 700px)').matches;
   function markTabs() { document.querySelectorAll('#tabs button').forEach((t, i) => t.classList.toggle('on', i === active)); }
@@ -822,8 +827,7 @@
       : `<div class="none"><h2>No accounts yet</h2>Tap <b>Add</b> at the top to add accounts by username, or paste the phone link from the Chrome extension:
           <textarea id="paste" rows="3" placeholder="https://robertora.github.io/poly-accounts/#…"></textarea>
           <button class="go" id="usepaste">Add accounts</button><div id="pasteerr" class="err"></div></div>`;
-    fitOrders($('main'), ROWS);
-    fitRows($('main'), ROWS, 'maxHeight');
+    sizeCards();
     restoreRows();
     const l = listEl();
     if (l && isCarousel()) {
@@ -1008,17 +1012,6 @@
     else if (b.dataset.orders) {
       const k = b.dataset.orders; ui.orders[k] = !ui.orders[k];
       renderCard('k:' + k.replace(/-(\d+)$/, ':$1'));
-    }
-    else if (b.dataset.allpos) {
-      const k = b.dataset.allpos; ui.allPos[k] = !ui.allPos[k];
-      renderCard(k.startsWith('0x') ? 'p:' + k : 'k:' + k.replace(/-(\d+)$/, ':$1'));
-    }
-    else if (b.dataset.moreact) {
-      const k = b.dataset.moreact; ui.moreAct[k] = !ui.moreAct[k];
-      if (!k.startsWith('0x')) { renderCard('k:' + k.replace(/-(\d+)$/, ':$1')); return; }   // Kalshi activity is already loaded
-      if (ui.moreAct[k]) { b.textContent = 'Loading…'; b.disabled = true; }
-      try { data[k].activity = await get(`/activity?user=${k}&limit=${ui.moreAct[k] ? 40 : ROWS + 1}`); } catch {}
-      renderCard('p:' + k);
     }
   });
 
