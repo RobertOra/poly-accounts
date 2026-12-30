@@ -155,7 +155,7 @@
 <div class="updated" id="updated"></div>
 <main id="main"></main>
 <script src="kalshi.js?v=456f771211"></script>
-<script src="polyorders.js?v=f4def7964c"></script>
+<script src="polyorders.js?v=1d4d14cae6"></script>
 <script>
 { const f = window.fetch.bind(window); window.fetch = (u, o = {}) => f(u, { ...o, signal: o.signal || AbortSignal.timeout(15000) }); }
 </script>
@@ -1021,33 +1021,14 @@
   (async () => {
     const opened = location.hash, legacy = importList(location.hash), names = listFromHash(location.hash);
     if (names) $('main').innerHTML = '<div class="none">Finding accounts…</div>';
-    // the relay's ready copy of each account's public data: shown at once, then replaced by the live data
-    // Both at once: the relay's copy and the live name lookup. Whichever answers first puts the page up; live data takes over.
-    const want = !legacy && names ? names : [];
-    const copying = PolyOrders.copies(want.map(x => x.toLowerCase()));
-    const searching = want.length ? resolveNames(want) : Promise.resolve([]);
-    const first = await Promise.race([copying.then(c => ({ c })), searching.then(() => ({}))]);
-    const copies = first.c || {};
-    const looked = want.every(x => copies[x.toLowerCase()]) ? [] : await searching;
-    if (!first.c) copying.then(got => {   // the lookup won: use the copy only where live data isn't in yet
-      for (const c of Object.values(got)) if (data[c.w]?.value === undefined) { data[c.w] = Object.assign(data[c.w] || {}, c.data); renderCard('p:' + c.w); }
-    });
-    accounts = legacy || (names || []).map(x => {
-      const c = copies[x.toLowerCase()];
-      if (!c) return looked.find(a => a.w === x.toLowerCase() || (a.u || '').toLowerCase() === x.toLowerCase());
-      data[c.w] = { ...c.data };
-      return Object.fromEntries(Object.entries({ w: c.w, n: c.name || short(c.w), u: c.name || undefined, i: c.image || undefined }).filter(([, v]) => v));
-    }).filter(Boolean);
+    const looked = !legacy && names?.length ? await resolveNames(names) : [];
+    accounts = legacy || (names || []).map(x => looked.find(a => a.w === x.toLowerCase() || (a.u || '').toLowerCase() === x.toLowerCase())).filter(Boolean);
     const found = accounts.length;
     await addKeyAccounts(linkKeyWallets);
     applyLayout(opened);
     // if nothing in the list could be looked up, leave the address alone so a reload can try again
     ready = !(names && found < names.length);   // (opening Edit also turns rewriting on)
     syncUrl(); render(); refresh();
-    // accounts the relay had no copy of: ask by wallet, which also has it start keeping one
-    PolyOrders.copies(accounts.filter(a => !data[a.w]?.positions).map(a => a.w)).then(got => {
-      for (const c of Object.values(got)) if (data[c.w]?.value === undefined) { data[c.w] = Object.assign(data[c.w] || {}, c.data); renderCard('p:' + c.w); }
-    });
   })();
   // typing or tapping another link in an open tab only changes the part after #, which doesn't reload: do it, so the link is read
   // (the page's own address rewrites use replaceState, which doesn't fire this)

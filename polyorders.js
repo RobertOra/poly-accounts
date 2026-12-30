@@ -72,8 +72,6 @@ var PolyOrders = (() => {
     if (!r.ok) throw new Error('relay ' + r.status);
     return r.json();
   }
-  // { id (username or wallet, lower case): { w, name, image, at, data } } for those the relay has a fresh copy of
-  const copies = async ids => { try { return ids.length ? (await call('/pm?ids=' + encodeURIComponent(ids.join(',')))).copies || {} : {}; } catch { return {}; } };
   // hand the relay a wallet's read-only key (once); rec gets a token
   async function share(rec, wallet) {
     if (!rec.token && rec.key) rec.token = (await call('/orders', { wallet, base: rec.base, key: rec.key })).token;
@@ -105,5 +103,5 @@ var PolyOrders = (() => {
     return out;
   };
 
-  return { load, copies, share, fromRelay, toLink, fromLink };
+  return { load, share, fromRelay, toLink, fromLink };
 })();
