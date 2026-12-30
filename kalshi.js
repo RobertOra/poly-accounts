@@ -372,7 +372,7 @@ var KalshiClient = (() => {
     const min = state.asOf ? Math.floor((Date.now() - state.asOf) / 60000) : 0;
     if (min >= 6) return `Kalshi data is ${min} min old: updates have stopped${state.error ? ' (' + state.error + ')' : ''}`;
     if (state.error) return state.error;
-    if (state.pending) return 'Preparing Kalshi data, about 2 minutes the first time';
+    if (state.pending) return 'Fetching the latest Kalshi data, about a minute';
     if (!state.asOf && state.running) return 'Loading Kalshi…';
     return state.asOf || orders ? 'Data can be up to 5 min old' : '';
   };
