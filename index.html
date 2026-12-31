@@ -778,15 +778,6 @@
         <button type="submit">${ed.busy ? '…' : 'Find'}</button></form>
       ${ed.msg ? `<div class="hint2">${esc(ed.msg)}</div>` : ''}
       ${results}
-      <h2>Add a Kalshi account</h2>
-      <form class="kadd" id="kform">
-        <input id="knick" placeholder="Nickname (optional, e.g. Main)" autocomplete="off">
-        <input id="kid" placeholder="API key ID" autocomplete="off" autocapitalize="off" spellcheck="false">
-        <textarea id="kpem" rows="3" placeholder="Private key (read-only key recommended)" autocapitalize="off" spellcheck="false"></textarea>
-        <button type="submit">${ed.kbusy ? 'Checking…' : 'Add Kalshi account'}</button>
-      </form>
-      <div class="hint2">Create a read-only API key in Kalshi → Account → API keys. The key is stored encrypted in your relay, which keeps the data up to date; the link only carries a code for viewing it. Each subaccount appears in Accounts above.</div>
-      ${ed.kmsg ? `<div class="hint2" style="color:var(--down)">${esc(ed.kmsg)}</div>` : ''}
     </div>`;
   }
   function renderCard(ck) {
@@ -882,23 +873,6 @@
     box.querySelector('.tip').innerHTML = `<span class="${tone(v)}">${usd(v, true)}</span> · ${new Date(ts * 1000).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric' })}`;
   }
   document.addEventListener('submit', async e => {
-    if (e.target.id === 'kform') {
-      e.preventDefault();
-      if (ed.kbusy) return;
-      const acct = { id: KalshiClient.newId(), nick: $('knick').value.trim(), keyId: $('kid').value.trim(), pem: $('kpem').value.trim() };
-      if (!acct.pem.includes('BEGIN')) acct.pem = `-----BEGIN PRIVATE KEY-----\n${acct.pem.replace(/\s+/g, '')}\n-----END PRIVATE KEY-----`;
-      const keep = { nick: $('knick').value, kid: $('kid').value, pem: $('kpem').value };
-      ed.kbusy = true; ed.kmsg = ''; render(); Object.assign($('knick'), { value: keep.nick }); $('kid').value = keep.kid; $('kpem').value = keep.pem;
-      try {
-        await KalshiClient.check(acct);
-        kAccts = kAccts.filter(x => !KalshiClient.sameAcct(x, acct)); kAccts.push(acct); saveK();
-        ed.kbusy = false; loadKalshi(true); render();
-      } catch (err) {
-        ed.kbusy = false; ed.kmsg = err.auth ? 'Kalshi did not accept that key. Check the key ID and private key.' : (err.message || "Couldn't reach Kalshi."); render();
-        $('knick').value = keep.nick; $('kid').value = keep.kid; $('kpem').value = keep.pem;
-      }
-      return;
-    }
     if (e.target.id !== 'addform') return;
     e.preventDefault();
     const q = $('addq').value;
