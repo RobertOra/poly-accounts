@@ -161,9 +161,10 @@
 </script>
 <script>
 // Read-only overview of Polymarket accounts, one card each; nothing is combined across accounts.
+// ?name is a short link: the relay holds the setup saved under that name (from the extension).
 // This file contains no accounts. Everything (accounts, read-only keys, hidden cards, order) lives in the link's #fragment, which is
 // never sent to the server. Nothing about the setup is saved on the device, so what you open is exactly what the link says.
-(() => {
+(async () => {
   const API = 'https://data-api.polymarket.com/v2';
   const PUSD = '0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB', RPC = 'https://polygon-bor-rpc.publicnode.com';
   const RANGES = [['1d', '1D'], ['1w', '1W'], ['1m', '1M'], ['all', 'All']];
@@ -186,8 +187,21 @@
     try { const list = JSON.parse(b64urlDecode(m[1])); return list.filter(a => /^0x[0-9a-f]{40}$/i.test(a.w)); } catch { return null; }
   };
   const saveK = () => syncUrl();
+  // the setup to show: the address's #fragment, or what a short link's name stands for
+  const SHORT = !location.hash && location.search.match(/^\?([a-z0-9][a-z0-9-]{1,31})(?=&|$)/i)?.[1].toLowerCase();
+  let source = location.hash;
+  if (SHORT) {
+    const main = document.getElementById('main');
+    main.innerHTML = '<div class="none">Opening…</div>';
+    try {
+      const r = await fetch('https://kalshi-accounts.robu-ora.workers.dev/k/link/' + SHORT, { cache: 'no-store' });
+      if (r.status === 404) { main.innerHTML = '<div class="none">There is no saved link with this name.</div>'; return; }
+      if (!r.ok) throw new Error(r.status);
+      source = '#' + (await r.json()).hash;
+    } catch { main.innerHTML = '<div class="none">Couldn’t open this link. Reload to try again.</div>'; return; }
+  }
   {
-    const m = String(location.hash).match(/[#&]kalshi=([A-Za-z0-9_-]+)/);
+    const m = String(source).match(/[#&]kalshi=([A-Za-z0-9_-]+)/);
     if (m) { try { for (const a of KalshiClient.fromLink(m[1])) { kAccts = kAccts.filter(x => !KalshiClient.sameAcct(x, a)); kAccts.push(a); } } catch {} }
   }
   // Polymarket read-only keys (for resting orders), per wallet: { base, key }. They arrive in the extension's "with keys" link.
@@ -198,7 +212,7 @@
     if (!m) return [];
     try { const got = PolyOrders.fromLink(m[1]); Object.assign(polyKeys, got); savePolyKeys(); return Object.keys(got); } catch { return []; }
   };
-  const linkKeyWallets = importPolyKeys(location.hash);
+  const linkKeyWallets = importPolyKeys(source);
   // a key carries its account's wallet, which is all the public data needs: add accounts a link's keys name but its list doesn't
   async function addKeyAccounts(wallets) {
     const missing = wallets.filter(w => !accounts.some(a => a.w === w));
@@ -272,7 +286,7 @@
   }
   // the address always holds the whole setup, so bookmarking it (or adding it to the home screen) keeps everything
   function syncUrl() {
-    if (!ready) return;
+    if (!ready || SHORT) return;   // a short link stays short; changes made here last for this visit only
     const target = accounts.length || kAccts.length ? shareLink(true).slice(location.origin.length) : location.pathname;
     if (location.pathname + location.hash !== target) history.replaceState(null, '', target);
     // usernames replace wallet addresses in the address once each is confirmed to be searchable
@@ -1021,7 +1035,7 @@
   });
 
   (async () => {
-    const opened = location.hash, legacy = importList(location.hash), names = listFromHash(location.hash);
+    const opened = source, legacy = importList(source), names = listFromHash(source);
     if (names) $('main').innerHTML = '<div class="none">Finding accounts…</div>';
     const looked = !legacy && names?.length ? await resolveNames(names) : [];
     accounts = legacy || (names || []).map(x => looked.find(a => a.w === x.toLowerCase() || (a.u || '').toLowerCase() === x.toLowerCase())).filter(Boolean);
