@@ -190,6 +190,8 @@
   // the setup to show: the address's #fragment, or what a short link's name stands for
   const SHORT = !location.hash && location.search.match(/^\?([a-z0-9][a-z0-9-]{1,31})(?=&|$)/i)?.[1].toLowerCase();
   let source = location.hash;
+  let saved = null;   // a short link's setup as opened; once it's changed here, the address becomes the full link
+  const setup = () => JSON.stringify([accounts.map(a => [a.w, !!a.h]), totalHidden, cardOrder, kAccts.map(k => [k.id, k.nick || '', !!k.hideAll, k.hiddenSubs || []])]);
   if (SHORT) {
     const main = document.getElementById('main');
     main.innerHTML = '<div class="none">Opening…</div>';
@@ -286,7 +288,8 @@
   }
   // the address always holds the whole setup, so bookmarking it (or adding it to the home screen) keeps everything
   function syncUrl() {
-    if (!ready || SHORT) return;   // a short link stays short; changes made here last for this visit only
+    if (!ready) return;
+    if (SHORT && (saved === null || setup() === saved)) return;   // unchanged: the address stays short (the saved link itself never changes)
     const target = accounts.length || kAccts.length ? shareLink(true).slice(location.origin.length) : location.pathname;
     if (location.pathname + location.hash !== target) history.replaceState(null, '', target);
     // usernames replace wallet addresses in the address once each is confirmed to be searchable
@@ -1044,6 +1047,7 @@
     applyLayout(opened);
     // if nothing in the list could be looked up, leave the address alone so a reload can try again
     ready = !(names && found < names.length);   // (opening Edit also turns rewriting on)
+    if (SHORT) saved = setup();
     syncUrl(); render(); refresh();
   })();
   // typing or tapping another link in an open tab only changes the part after #, which doesn't reload: do it, so the link is read
