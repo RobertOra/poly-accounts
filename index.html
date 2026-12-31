@@ -329,8 +329,10 @@
   let updatedAt = 0;
   async function loadAccount(w) {
     const d = data[w] || (data[w] = {});
-    const res = await Promise.allSettled([get(`/value?user=${w}`), get(`/user-pnl?user=${w}&interval=all`), loadPositions(w),   // every range is cut from the all-time history (pnlStats)
-      get(`/activity?user=${w}&limit=50`), getCash(w), loadRewards(w)]);
+    // Polymarket now and then refuses or drops a single request: try each once more before saying something didn't load
+    const again = load => load().catch(() => new Promise(r => setTimeout(r, 1500)).then(load));
+    const res = await Promise.allSettled([() => get(`/value?user=${w}`), () => get(`/user-pnl?user=${w}&interval=all`), () => loadPositions(w),   // every range is cut from the all-time history (pnlStats)
+      () => get(`/activity?user=${w}&limit=50`), () => getCash(w), () => loadRewards(w)].map(again));
     const [value, pnl, positions, activity, cash, rewards] = res;
     if (rewards.status === 'fulfilled') d.rewards = rewards.value;
     if (value.status === 'fulfilled') d.value = value.value?.value;
