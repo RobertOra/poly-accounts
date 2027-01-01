@@ -31,15 +31,15 @@ const Stats = (() => {
     return out;
   }
   const secs = t => (typeof t === 'number' ? t : Math.floor(Date.parse(t) / 1000) || 0);
-  async function cashNow(wallet) {
-    const r = await fetch('https://polygon-bor-rpc.publicnode.com', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call',
+  async function cashNow(wallet, rpc) {
+    const r = await fetch(rpc, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call',
       params: [{ to: '0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB', data: '0x70a08231' + wallet.slice(2).toLowerCase().padStart(64, '0') }, 'latest'] }) });
     const hex = (await r.json()).result;
     return hex ? parseInt(hex, 16) / 1e6 : null;
   }
   async function holdsNow(wallet) {
     try {
-      const [cash, value] = await Promise.all([cashNow(wallet), fetch(`${DATA}/value?user=${wallet}`, { cache: 'no-store' }).then(r => r.json())]);
+      const [cash, value] = await Promise.all([cashNow(wallet, 'https://polygon-bor-rpc.publicnode.com').catch(() => null).then(c => c ?? cashNow(wallet, 'https://polygon.drpc.org')), fetch(`${DATA}/value?user=${wallet}`, { cache: 'no-store' }).then(r => r.json())]);
       const positions = (value.data ?? value).value;
       return cash == null || positions == null ? null : cash + positions;
     } catch { return null; }
