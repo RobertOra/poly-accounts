@@ -281,25 +281,25 @@ const Stats = (() => {
   // ---- the page ----
   const GROUPS = [
     ['Results', [
-      ['net', 'Net P&L', 'money', 'Trading, fees and rewards, with open positions at current prices. On Kalshi, open positions count in All only.'],
-      ['trading', 'Trading', 'money', 'P&L from buying, selling and settlement, before fees.', null, true],
+      ['net', 'Net P&L', 'money', 'Trading, fees and rewards, open positions included.'],
+      ['trading', 'Trading', 'money', 'Buying, selling and settlement, before fees.', null, true],
       ['fees', 'Fees', 'money', 'Trading fees paid.', null, true],
       ['rewards', 'Rewards & rebates', 'money', 'Liquidity rewards, rebates and other payments.', null, true],
-      ['onCapital', 'Return on capital', 'pct', 'Time-weighted: each gain or loss measured against the money in the account at that moment, idle cash included, so deposits and withdrawals don’t distort it. Not annualized. A dash means the exchange’s deposit records don’t add up to what the account holds now.'],
+      ['onCapital', 'Return on capital', 'pct', 'Time-weighted return, not annualized. Dash: deposit records incomplete.'],
     ]],
     ['Risk and return', [
-      ['sharpe', 'Sharpe', 'num', `Average daily net P&L over how much it swings, per year, rewards included. The ± is a 95% range: short histories make it wide. Needs ${MIN_DAYS} days. Kalshi uses settled P&L.`, 'sharpeErr'],
-      ['volatility', 'Daily swing', 'size', 'Standard deviation of daily net P&L: the size of a typical day’s move away from average.'],
-      ['drawdown', 'Max drawdown', 'money', 'Largest drop in P&L from a high point. Kalshi uses settled P&L.'],
+      ['sharpe', 'Sharpe', 'num', `Average daily net P&L over its swing, annualized. 95% CI, needs ${MIN_DAYS} days.`, 'sharpeErr'],
+      ['volatility', 'Daily swing', 'size', 'Standard deviation of daily net P&L.'],
+      ['drawdown', 'Max drawdown', 'money', 'Largest drop from a high point.'],
     ]],
     ['Edge', [
-      ['perDollar', 'Per dollar', 'pct', `Trading P&L after fees, without rewards, as a share of money traded. The ± is a 95% range: if it reaches zero, it could be luck.`, 'perDollarErr'],
-      ['perContract', 'Per contract', 'cents', 'The same, per contract, with its 95% range.', 'perContractErr'],
-      ['tstat', 't-stat', 'num', `The edge over its uncertainty, with all bets on one event counted as one. Above about 2 is unlikely to be luck. Needs ${MIN_EVENTS} events. Related events make it look better than it is.`],
+      ['perDollar', 'Per dollar', 'pct', 'Trading P&L after fees, per dollar traded. 95% CI.', 'perDollarErr'],
+      ['perContract', 'Per contract', 'cents', 'Trading P&L after fees, per contract. 95% CI.', 'perContractErr'],
+      ['tstat', 't-stat', 'num', `Edge over its standard error, by event. Above 2 is unlikely luck. Needs ${MIN_EVENTS} events.`],
     ]],
     ['Sample', [
-      ['events', 'Events', 'count', 'Separate events behind the edge rows; under 1D, 1W and 1M only those that finished.'],
-      ['days', 'Days', 'count', 'Days behind the Sharpe and daily swing.'],
+      ['events', 'Events', 'count', 'Separate events bet on.'],
+      ['days', 'Days', 'count', 'Days of history.'],
       ['volume', 'Volume', 'size', 'Dollars traded.'],
       ['contracts', 'Contracts', 'count', 'Contracts traded.'],
     ]],
@@ -364,7 +364,7 @@ const Stats = (() => {
         columns.map((a, i) => `<tr><th>${esc(a.name)}</th>${pairs[i].map((v, j) => `<td>${i === j ? '<i>·</i>' : v == null ? '<i>–</i>' : signed(v, 2)}</td>`).join('')}</tr>`).join(''),
         'Correlation of daily P&amp;L. Near 0: separate bets. Near +1: they win and lose together.');
     }
-    return `<div class="stats-view">${table}<div class="snote">Hover or tap a name for what it means. A dash means there isn’t enough data.</div>${chart(cols, results, now)}${byWeek}${byPrice}${together}</div>`;
+    return `<div class="stats-view">${table}<div class="snote">Kalshi’s Sharpe, daily swing, drawdown and chart use settled trades only. A dash means there isn’t enough data.</div>${chart(cols, results, now)}${byWeek}${byPrice}${together}</div>`;
   }
 
   return { polymarket, kalshiHistory, fromPolymarket, fromKalshi, combine, compute, correlation, calibration, weekly, html };
