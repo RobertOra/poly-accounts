@@ -155,6 +155,7 @@
   .stable tbody th, .stable thead th:first-child { text-align:left; font-weight:500; position:sticky; left:0; background:var(--card); }
   .stable tbody th button { color:var(--muted); font-size:13px; text-align:left; }
   .stable td i { font-style:normal; color:var(--faint); }
+  .stable td small { font-size:11px; color:var(--faint); }
   .stable tr.sgroup th { padding-top:16px; font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--faint); }
   .stable tr.sgroup th span, .stable tr.shelp td span { position:sticky; left:12px; }
   .stable tr.shelp td { text-align:left; white-space:normal; color:var(--muted); font-size:12px; padding-top:0; }
@@ -189,7 +190,7 @@
 <div class="updated" id="updated"></div>
 <main id="main"></main>
 <script src="kalshi.js?v=456f771211"></script>
-<script src="stats.js?v=1d05d20d0c"></script>
+<script src="stats.js?v=e9f3d2629b"></script>
 <script src="polyorders.js?v=1d4d14cae6"></script>
 <script>
 { const f = window.fetch.bind(window); window.fetch = (u, o = {}) => f(u, { ...o, signal: o.signal || AbortSignal.timeout(15000) }); }
@@ -843,7 +844,7 @@
       if (h?.error) failed.push(name);
       else if (h?.pending) waiting.push(name);
       else if (h?.data) columns.push({ name, data: h.data });
-      else if (h?.raw) { const data = Stats.fromKalshi(h.raw, x.s.n); if (data.flows.length) columns.push({ name, data }); }
+      else if (h?.raw) { const data = { ...Stats.fromKalshi(h.raw, x.s.n), holds: x.s.cash + x.s.positions.reduce((sum, p) => sum + p.value, 0) }; if (data.flows.length) columns.push({ name, data }); }
     }
     const loading = [...histories.values()].some(h => h.loading) || (kAccts.length && !kalshi.subs);
     const note = [loading && 'Loading full history…', waiting.length && `Collecting Kalshi history for ${waiting.join(', ')}…`, failed.length && `Didn’t load: ${failed.join(', ')}. Tap refresh to try again.`].filter(Boolean).join(' ');
