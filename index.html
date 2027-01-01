@@ -45,6 +45,14 @@
   .tabs button { flex:none; padding:6px 12px; border-radius:999px; font-size:13px; font-weight:600; color:var(--muted); background:var(--chip); }
   .tabs button.on { background:var(--fg); color:var(--bg); }
   .text-btn { font-size:15px; font-weight:600; color:var(--accent); padding:6px 4px; }
+  @media (max-width: 430px) {   /* title, range, Stats, Edit and refresh on one line */
+    .top { gap:7px; padding-left:12px; padding-right:12px; }
+    .top h1 { font-size:18px; }
+    .seg button { padding:5px 6px; }
+    .text-btn { font-size:14px; padding:6px 1px; }
+    .icon-btn { width:28px; }
+    .stats-view .stable th, .stats-view .stable td { padding-left:8px; padding-right:8px; }
+  }
   .editor { padding:8px 16px 40px; max-width:640px; margin:0 auto; }
   .editor h2 { font-size:13px; font-weight:650; color:var(--muted); margin:16px 0 6px; text-transform:none; }
   .erow { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--line); }
@@ -135,6 +143,31 @@
     background:var(--card); color:var(--fg); font:13px/1.35 ui-monospace, Menlo, monospace; resize:none; }
   .none .go { width:100%; padding:12px; border-radius:10px; background:var(--accent); color:#fff; font-weight:650; }
   /* phone: one account per screen, swipe sideways (must come after the base .list rule) */
+  /* stats view */
+  .stats-view { padding:12px; max-width:1100px; margin:0 auto; }
+  .sbox { background:var(--card); border:1px solid var(--line); border-radius:16px; margin-top:12px; padding:6px 0; }
+  .sbox:first-child { margin-top:0; }
+  .shead { font-size:13px; font-weight:650; color:var(--muted); padding:8px 14px; }
+  .stable { overflow-x:auto; }
+  .stable table { border-collapse:collapse; width:100%; font-size:13px; font-variant-numeric:tabular-nums; }
+  .stable th, .stable td { padding:7px 12px; text-align:right; white-space:nowrap; }
+  .stable thead th { font-weight:650; }
+  .stable tbody th, .stable thead th:first-child { text-align:left; font-weight:500; position:sticky; left:0; background:var(--card); }
+  .stable tbody th button { color:var(--muted); font-size:13px; text-align:left; }
+  .stable td i { font-style:normal; color:var(--faint); }
+  .stable tr.sgroup th { padding-top:16px; font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--faint); }
+  .stable tr.sgroup th span, .stable tr.shelp td span { position:sticky; left:12px; }
+  .stable tr.shelp td { text-align:left; white-space:normal; color:var(--muted); font-size:12px; padding-top:0; }
+  .stable tr.shelp td span { display:inline-block; max-width:min(560px, calc(100vw - 60px)); }
+  .snote { font-size:12px; color:var(--faint); padding:8px 14px 4px; }
+  .slegend { display:flex; flex-wrap:wrap; gap:4px 14px; padding:0 14px 8px; font-size:12px; color:var(--muted); }
+  .slegend b { display:inline-block; width:10px; height:3px; border-radius:2px; margin-right:5px; vertical-align:middle; }
+  .splot { position:relative; padding:14px 14px 10px; }
+  .splot svg { display:block; width:100%; height:240px; }
+  .splot path { fill:none; vector-effect:non-scaling-stroke; }
+  .szero { stroke:var(--line); vector-effect:non-scaling-stroke; }
+  .smax, .smin { position:absolute; left:14px; font-size:11px; color:var(--faint); }
+  .smax { top:0; } .smin { bottom:0; }
   @media (max-width: 700px) {
     .tabs { display:flex; }
     .list { display:flex; align-items:flex-start; overflow-x:auto; scroll-snap-type:x mandatory; gap:0; padding:12px 0 max(12px, env(safe-area-inset-bottom)); scrollbar-width:none;
@@ -149,12 +182,14 @@
   <h1>Accounts</h1>
   <div class="segrow"><div class="seg" id="seg"></div></div>
   <div class="tabs" id="tabs"></div>
+  <button class="text-btn" id="stats">Stats</button>
   <button class="text-btn" id="edit">Edit</button>
   <button class="icon-btn" id="refresh" aria-label="Refresh" style="order:0"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 3v4h-4"/></svg></button>
 </div>
 <div class="updated" id="updated"></div>
 <main id="main"></main>
 <script src="kalshi.js?v=456f771211"></script>
+<script src="stats.js?v=1d05d20d0c"></script>
 <script src="polyorders.js?v=1d4d14cae6"></script>
 <script>
 { const f = window.fetch.bind(window); window.fetch = (u, o = {}) => f(u, { ...o, signal: o.signal || AbortSignal.timeout(15000) }); }
@@ -190,6 +225,7 @@
   // the setup to show: the address's #fragment, or what a short link's name stands for
   const SHORT = !location.hash && location.search.match(/^\?([a-z0-9][a-z0-9-]{1,31})(?=&|$)/i)?.[1].toLowerCase();
   let source = location.hash;
+  let statsOn = /[?&#]stats\b/.test(location.search + location.hash), statsHelp = null;
   let saved = null;   // a short link's setup as opened; once it's changed here, the address becomes the full link
   const setup = () => JSON.stringify([accounts.map(a => [a.w, !!a.h]), totalHidden, cardOrder, kAccts.map(k => [k.id, k.nick || '', !!k.hideAll, k.hiddenSubs || []])]);
   if (SHORT) {
@@ -780,8 +816,42 @@
       ${results}
     </div>`;
   }
+  // ---- stats view ----
+  // Each account's full history is fetched once per visit (Refresh fetches it again); Kalshi's comes ready from the relay.
+  const histories = new Map();   // card key -> { data } | { error } | { loading } | { pending }
+  const historyId = x => (x.type === 'pm' ? x.key : 'k:' + x.s.accountId);
+  function loadHistories() {
+    const items = shownItems().filter(x => x.type !== 'total');
+    for (const x of items) {
+      const id = historyId(x);
+      if (histories.has(id)) continue;
+      const token = x.type === 'pm' ? null : kAccts.find(k => k.id === x.s.accountId)?.feed;
+      if (x.type !== 'pm' && !token) continue;
+      histories.set(id, { loading: true });
+      (x.type === 'pm' ? Stats.polymarket(x.a.w).then(data => ({ data })) : Stats.kalshiHistory(token).then(j => {
+        if (j.pending) { setTimeout(() => { histories.delete(id); if (statsOn) render(); }, 20000); return { pending: true }; }
+        return { raw: j };
+      })).catch(e => ({ error: e.message || "didn't load" })).then(result => { histories.set(id, result); if (statsOn && !ed.open) render(); });
+    }
+  }
+  function statsHtml() {
+    loadHistories();
+    const columns = [], waiting = [], failed = [];
+    for (const x of shownItems()) {
+      if (x.type === 'total') continue;
+      const name = x.type === 'pm' ? nameOf(x.a) : kName(x.s), h = histories.get(historyId(x));
+      if (h?.error) failed.push(name);
+      else if (h?.pending) waiting.push(name);
+      else if (h?.data) columns.push({ name, data: h.data });
+      else if (h?.raw) { const data = Stats.fromKalshi(h.raw, x.s.n); if (data.flows.length) columns.push({ name, data }); }
+    }
+    const loading = [...histories.values()].some(h => h.loading) || (kAccts.length && !kalshi.subs);
+    const note = [loading && 'Loading full history…', waiting.length && `Collecting Kalshi history for ${waiting.join(', ')}…`, failed.length && `Didn’t load: ${failed.join(', ')}. Tap refresh to try again.`].filter(Boolean).join(' ');
+    return (note ? `<div class="none" style="padding:${columns.length ? '12px' : '70px 28px'}">${esc(note)}</div>` : '')
+      + (columns.length && !loading ? Stats.html(columns, range, statsHelp) : '');
+  }
   function renderCard(ck) {
-    if (ed.open) return;
+    if (ed.open || statsOn) return;
     const el = document.querySelector(`.list > [data-ck="${ck}"]`);
     if (!el) return render();
     const html = ck === 'total' ? totalCard() : ck.startsWith('p:') ? card(accounts.find(a => 'p:' + a.w === ck)) : kalshiCard((kalshi.subs || []).find(x => `k:${x.accountId}:${x.n}` === ck));
@@ -835,6 +905,17 @@
     $('tabs').style.display = ed.open ? 'none' : '';
     $('refresh').style.display = ed.open ? 'none' : '';
     if (ed.open) { $('updated').textContent = ''; $('main').innerHTML = editor(); return; }
+    $('stats').textContent = statsOn ? 'Cards' : 'Stats';
+    $('stats').style.display = names.length ? '' : 'none';
+    if (statsOn && names.length) {
+      $('tabs').style.display = 'none';
+      const table = document.querySelector('.stable'), left = table?.scrollLeft || 0;
+      const updates = [...histories.values()].map(h => h.raw?.asOf).filter(Boolean);
+      $('updated').textContent = updates.length ? 'Kalshi history as of ' + ago(Math.min(...updates) / 1000) : '';
+      $('main').innerHTML = statsHtml();
+      const now = document.querySelector('.stable'); if (now) now.scrollLeft = left;
+      return;
+    }
     const restoreRows = keepScroll($('main'));
     $('main').innerHTML = names.length ? `<div class="list">${shownItems().map(x => (x.type === 'total' ? totalCard() : x.type === 'pm' ? card(x.a) : kalshiCard(x.s))).join('')}</div>`
       : `<div class="none"><h2>No accounts yet</h2>Tap <b>Add</b> at the top to add accounts by username, or paste the phone link from the Chrome extension:
@@ -927,6 +1008,8 @@
 
   document.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
+    if (b.id === 'stats') { statsOn = !statsOn; ed.open = false; render(); window.scrollTo(0, 0); return; }
+    if (b.dataset.stat) { statsHelp = statsHelp === b.dataset.stat ? null : b.dataset.stat; render(); return; }
     if (b.id === 'edit') {
       ed.open = !ed.open; ed.results = null; ed.msg = ''; ready = true;
       if (!ed.open) { active = Math.min(active, Math.max(0, accounts.length - 1)); store.set('active', active); render(); refresh(); return; }
@@ -1004,7 +1087,7 @@
     if (b.dataset.range) {
       range = b.dataset.range; store.set('range', range);
       render();   // all ranges come from the all-time history already loaded
-    } else if (b.id === 'refresh') { await refresh(); }
+    } else if (b.id === 'refresh') { if (statsOn) histories.clear(); await refresh(); }
     else if (b.dataset.orders) {
       const k = b.dataset.orders; ui.orders[k] = !ui.orders[k];
       renderCard('k:' + k.replace(/-(\d+)$/, ':$1'));
@@ -1028,7 +1111,7 @@
   // (the page's own address rewrites use replaceState, which doesn't fire this)
   window.addEventListener('hashchange', () => location.reload());
   setInterval(() => { if (!document.hidden) refresh(); }, 60000);
-  setInterval(() => { if (updatedAt && !ed.open) $('updated').textContent = 'Updated ' + ago(updatedAt / 1000) + (KalshiClient.status(kalshi, Object.keys(linkPolyKeys()).length > 0) ? ' · ' + KalshiClient.status(kalshi, Object.keys(linkPolyKeys()).length > 0) : ''); }, 15000);
+  setInterval(() => { if (updatedAt && !ed.open && !statsOn) $('updated').textContent = 'Updated ' + ago(updatedAt / 1000) + (KalshiClient.status(kalshi, Object.keys(linkPolyKeys()).length > 0) ? ' · ' + KalshiClient.status(kalshi, Object.keys(linkPolyKeys()).length > 0) : ''); }, 15000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - updatedAt > 20000) refresh(); });
 })();
 </script>
