@@ -27,13 +27,16 @@ var PolyOrders = (() => {
   // Walks every page (about 500 orders each) but keeps only a running total (count and cash tied up) and the 20 newest orders.
   // An account can have 10,000+ resting orders: listing and naming them all would be slow and useless.
   // Result: the 20 newest, newest first, with .total (all orders), .totalCash (cash tied up by buy orders) and .capped (stopped early).
-  const KEEP = 20, MAX_PAGES = 60;
-  async function load(rec, wallet, known) {   // known: market names already looked up, kept by the caller
+  const KEEP = 20, MAX_PAGES = 200;
+  // known: market names already looked up, kept by the caller. The relay may only make so many requests at a time, so it reads
+  // in steps: with pages set, load() stops after that many and returns { more }, which goes back in as `from` to carry on.
+  async function load(rec, wallet, known, { pages = Infinity, from } = {}) {
     for (const [id, m] of Object.entries(known || {})) markets.set(id, m);
     const me = wallet ? wallet.toLowerCase() : '';
-    let top = [], total = 0, totalCash = 0, cursor = '', capped = false;
-    for (let i = 0; ; i++) {                          // keep paging until the cursor is empty, even past empty pages
-      if (i >= MAX_PAGES) { capped = true; break; }
+    let { top = [], total = 0, totalCash = 0, cursor = '', done = 0 } = from || {}, capped = false;
+    for (let i = 0; ; i++, done++) {                  // keep paging until the cursor is empty, even past empty pages
+      if (done >= MAX_PAGES) { capped = true; break; }
+      if (i >= pages) return { more: { top, total, totalCash, cursor, done } };
       const r = await fetch(`${CLOB}/data/wallet-open-orders${cursor ? '?cursor=' + encodeURIComponent(cursor) : ''}`,
         { headers: { POLY_READONLY_API_KEY: rec.key, POLY_ADDRESS: rec.base }, cache: 'no-store', signal: AbortSignal.timeout(20000) });
       if (r.status === 401 || r.status === 403) { const e = new Error('key not accepted'); e.auth = true; throw e; }
