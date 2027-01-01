@@ -144,7 +144,7 @@
   .none .go { width:100%; padding:12px; border-radius:10px; background:var(--accent); color:#fff; font-weight:650; }
   /* phone: one account per screen, swipe sideways (must come after the base .list rule) */
   /* stats view */
-  .stats-view { padding:12px; max-width:1100px; margin:0 auto; }
+  .stats-view { padding:12px; max-width:1300px; margin:0 auto; }
   .sbox { background:var(--card); border:1px solid var(--line); border-radius:16px; margin-top:12px; padding:6px 0; }
   .sbox:first-child { margin-top:0; }
   .shead { font-size:13px; font-weight:650; color:var(--muted); padding:8px 14px; }
@@ -157,9 +157,12 @@
   .stable td i { font-style:normal; color:var(--faint); }
   .stable td small { font-size:11px; color:var(--faint); }
   .stable tr.sgroup th { padding-top:16px; font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--faint); }
-  .stable tr.sgroup th span, .stable tr.shelp td span { position:sticky; left:12px; }
-  .stable tr.shelp td { text-align:left; white-space:normal; color:var(--muted); font-size:12px; padding-top:0; }
-  .stable tr.shelp td span { display:inline-block; max-width:min(560px, calc(100vw - 60px)); }
+  .stable tr.sgroup th span { position:sticky; left:12px; }
+  .stable tr.spart th { padding-left:24px; }
+  .stable tr.spart th, .stable tr.spart td { padding-top:3px; padding-bottom:3px; font-size:12px; }
+  .stable tr.spart th button { font-size:12px; color:var(--faint); }
+  .stip { position:fixed; z-index:20; max-width:min(320px, calc(100vw - 24px)); background:var(--card); color:var(--fg); border:1px solid var(--line);
+    border-radius:10px; padding:8px 11px; font-size:12px; line-height:1.45; box-shadow:0 6px 24px rgba(0,0,0,.25); pointer-events:none; }
   .snote { font-size:12px; color:var(--faint); padding:8px 14px 4px; }
   .slegend { display:flex; flex-wrap:wrap; gap:4px 14px; padding:0 14px 8px; font-size:12px; color:var(--muted); }
   .slegend b { display:inline-block; width:10px; height:3px; border-radius:2px; margin-right:5px; vertical-align:middle; }
@@ -190,7 +193,7 @@
 <div class="updated" id="updated"></div>
 <main id="main"></main>
 <script src="kalshi.js?v=456f771211"></script>
-<script src="stats.js?v=e9f3d2629b"></script>
+<script src="stats.js?v=b8171b8816"></script>
 <script src="polyorders.js?v=1d4d14cae6"></script>
 <script>
 { const f = window.fetch.bind(window); window.fetch = (u, o = {}) => f(u, { ...o, signal: o.signal || AbortSignal.timeout(15000) }); }
@@ -226,7 +229,7 @@
   // the setup to show: the address's #fragment, or what a short link's name stands for
   const SHORT = !location.hash && location.search.match(/^\?([a-z0-9][a-z0-9-]{1,31})(?=&|$)/i)?.[1].toLowerCase();
   let source = location.hash;
-  let statsOn = /[?&#]stats\b/.test(location.search + location.hash), statsHelp = null;
+  let statsOn = /[?&#]stats\b/.test(location.search + location.hash);
   let saved = null;   // a short link's setup as opened; once it's changed here, the address becomes the full link
   const setup = () => JSON.stringify([accounts.map(a => [a.w, !!a.h]), totalHidden, cardOrder, kAccts.map(k => [k.id, k.nick || '', !!k.hideAll, k.hiddenSubs || []])]);
   if (SHORT) {
@@ -835,6 +838,20 @@
       })).catch(e => ({ error: e.message || "didn't load" })).then(result => { histories.set(id, result); if (statsOn && !ed.open) render(); });
     }
   }
+  // what a row means: a small box by its name, on hover with a mouse, on tap with a finger
+  const tip = document.createElement('div');
+  tip.className = 'stip';
+  function showTip(el) {
+    tip.textContent = el.dataset.help;
+    document.body.append(tip);
+    const r = el.getBoundingClientRect(), below = r.bottom + 6 + tip.offsetHeight < innerHeight;
+    tip.style.left = Math.max(12, Math.min(r.left, innerWidth - tip.offsetWidth - 12)) + 'px';
+    tip.style.top = (below ? r.bottom + 6 : r.top - tip.offsetHeight - 6) + 'px';
+  }
+  document.addEventListener('pointerover', e => { const el = e.target.closest?.('[data-help]'); if (el && e.pointerType === 'mouse') showTip(el); });
+  document.addEventListener('pointerout', e => { if (e.pointerType === 'mouse' && e.target.closest?.('[data-help]')) tip.remove(); });
+  document.addEventListener('click', e => { const el = e.target.closest?.('[data-help]'); if (el) showTip(el); else tip.remove(); });
+  addEventListener('scroll', () => tip.remove(), { passive: true, capture: true });
   function statsHtml() {
     loadHistories();
     const columns = [], waiting = [], failed = [];
@@ -849,7 +866,7 @@
     const loading = [...histories.values()].some(h => h.loading) || (kAccts.length && !kalshi.subs);
     const note = [loading && 'Loading full history…', waiting.length && `Collecting Kalshi history for ${waiting.join(', ')}…`, failed.length && `Didn’t load: ${failed.join(', ')}. Tap refresh to try again.`].filter(Boolean).join(' ');
     return (note ? `<div class="none" style="padding:${columns.length ? '12px' : '70px 28px'}">${esc(note)}</div>` : '')
-      + (columns.length && !loading ? Stats.html(columns, range, statsHelp) : '');
+      + (columns.length && !loading ? Stats.html(columns, range) : '');
   }
   function renderCard(ck) {
     if (ed.open || statsOn) return;
@@ -1010,7 +1027,6 @@
   document.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.id === 'stats') { statsOn = !statsOn; ed.open = false; render(); window.scrollTo(0, 0); return; }
-    if (b.dataset.stat) { statsHelp = statsHelp === b.dataset.stat ? null : b.dataset.stat; render(); return; }
     if (b.id === 'edit') {
       ed.open = !ed.open; ed.results = null; ed.msg = ''; ready = true;
       if (!ed.open) { active = Math.min(active, Math.max(0, accounts.length - 1)); store.set('active', active); render(); refresh(); return; }

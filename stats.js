@@ -185,7 +185,9 @@ const Stats = (() => {
     if (!usd) return { n: events.length, perDollar: null, perContract: null, se: null };
     const edge = pnl / usd;
     const se = events.length >= MIN_EVENTS ? Math.sqrt((events.length / (events.length - 1)) * events.reduce((t, e) => t + (e[1] - edge * e[3]) ** 2, 0)) / usd : null;
-    return { n: events.length, perDollar: edge * 100, perContract: n ? (pnl / n) * 100 : null, se: se ? se * 100 : null };
+    const each = n ? pnl / n : null;
+    const seEach = each !== null && events.length >= MIN_EVENTS ? Math.sqrt((events.length / (events.length - 1)) * events.reduce((t, e) => t + (e[1] - each * e[4]) ** 2, 0)) / n : null;
+    return { n: events.length, perDollar: edge * 100, perContract: each === null ? null : each * 100, se: se ? se * 100 : null, seEach: seEach ? seEach * 100 : null };
   }
   // Time-weighted return, in percent: each gain or loss against the money in the account just before it, chained, so
   // paying money in or out doesn't count as performance. null when the money records are missing or incomplete.
@@ -242,7 +244,7 @@ const Stats = (() => {
       sharpeErr: perDay === null ? null : 1.96 * Math.sqrt((1 + perDay ** 2 / 2) / days.length) * Math.sqrt(365),
       volatility: spread || null,
       drawdown: line.length ? -drawdown : null,
-      perDollar: edge.perDollar, perDollarErr: edge.se === null ? null : 1.96 * edge.se, perContract: edge.perContract,
+      perDollar: edge.perDollar, perDollarErr: edge.se === null ? null : 1.96 * edge.se, perContract: edge.perContract, perContractErr: edge.seEach ? 1.96 * edge.seEach : null,
       tstat: edge.se ? edge.perDollar / edge.se : null,
       events: edge.n, days: days.length, volume, contracts,
       line,
@@ -280,9 +282,9 @@ const Stats = (() => {
   const GROUPS = [
     ['Results', [
       ['net', 'Net P&L', 'money', 'Trading, fees and rewards, with open positions at current prices. On Kalshi, open positions count in All only.'],
-      ['trading', 'Trading', 'money', 'P&L from buying, selling and settlement, before fees.'],
-      ['fees', 'Fees', 'money', 'Trading fees paid.'],
-      ['rewards', 'Rewards & rebates', 'money', 'Liquidity rewards, rebates and other payments.'],
+      ['trading', 'Trading', 'money', 'P&L from buying, selling and settlement, before fees.', null, true],
+      ['fees', 'Fees', 'money', 'Trading fees paid.', null, true],
+      ['rewards', 'Rewards & rebates', 'money', 'Liquidity rewards, rebates and other payments.', null, true],
       ['onCapital', 'Return on capital', 'pct', 'Time-weighted: each gain or loss measured against the money in the account at that moment, idle cash included, so deposits and withdrawals don’t distort it. Not annualized. A dash means the exchange’s deposit records don’t add up to what the account holds now.'],
     ]],
     ['Risk and return', [
@@ -292,7 +294,7 @@ const Stats = (() => {
     ]],
     ['Edge', [
       ['perDollar', 'Per dollar', 'pct', `Trading P&L after fees, without rewards, as a share of money traded. The ± is a 95% range: if it reaches zero, it could be luck.`, 'perDollarErr'],
-      ['perContract', 'Per contract', 'cents', 'The same, per contract.'],
+      ['perContract', 'Per contract', 'cents', 'The same, per contract, with its 95% range.', 'perContractErr'],
       ['tstat', 't-stat', 'num', `The edge over its uncertainty, with all bets on one event counted as one. Above about 2 is unlikely to be luck. Needs ${MIN_EVENTS} events. Related events make it look better than it is.`],
     ]],
     ['Sample', [
@@ -337,15 +339,14 @@ const Stats = (() => {
 
   const grid = (title, heads, rows, note) => `<div class="sbox stable">${title ? `<div class="shead">${title}</div>` : ''}
     <table><thead><tr><th></th>${heads.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>${note ? `<div class="snote">${note}</div>` : ''}</div>`;
-  // columns: [{ name, data }] for each account; open: the row whose explanation is showing
-  function html(columns, range, open) {
+  // columns: [{ name, data }] for each account
+  function html(columns, range) {
     const now = Date.now() / 1000;
     const cols = columns.length > 1 ? [{ name: 'Combined', data: combine(columns.map(c => c.data)) }, ...columns] : columns;
     const names = cols.map(c => c.name);
     const results = cols.map(c => compute(c.data, range, now));
-    const table = grid('', names, GROUPS.map(([group, rows]) => `<tr class="sgroup"><th colspan="${cols.length + 1}"><span>${group}</span></th></tr>` + rows.map(([k, label, kind, help, err]) =>
-      `<tr><th><button data-stat="${k}">${label}</button></th>${results.map(r => `<td class="${tone(r[k], kind)}">${show(r[k], kind)}${err && r[err] != null && r[k] != null ? `<small> ±${r[err].toFixed(1)}</small>` : ''}</td>`).join('')}</tr>`
-      + (open === k ? `<tr class="shelp"><td colspan="${cols.length + 1}"><span>${esc(help)}</span></td></tr>` : '')).join('')).join(''));
+    const table = grid('', names, GROUPS.map(([group, rows]) => `<tr class="sgroup"><th colspan="${cols.length + 1}"><span>${group}</span></th></tr>` + rows.map(([k, label, kind, help, err, part]) =>
+      `<tr${part ? ' class="spart"' : ''}><th><button data-help="${esc(help)}">${label}</button></th>${results.map(r => `<td class="${tone(r[k], kind)}">${show(r[k], kind)}${err && r[err] != null && r[k] != null ? `<small> ±${r[err].toFixed(kind === 'cents' ? 2 : 1)}</small>` : ''}</td>`).join('')}</tr>`).join('')).join(''));
     const weeks = cols.map(c => weekly(c.data, now));
     const first = Math.min(8, ...weeks.map(w => w.findIndex(v => v !== null)).filter(i => i >= 0));
     const date = i => new Date((now - (8 - i) * SECS['1w']) * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -363,7 +364,7 @@ const Stats = (() => {
         columns.map((a, i) => `<tr><th>${esc(a.name)}</th>${pairs[i].map((v, j) => `<td>${i === j ? '<i>·</i>' : v == null ? '<i>–</i>' : signed(v, 2)}</td>`).join('')}</tr>`).join(''),
         'Correlation of daily P&amp;L. Near 0: separate bets. Near +1: they win and lose together.');
     }
-    return `<div class="stats-view">${table}<div class="snote">Tap a name for what it means. A dash means there isn’t enough data.</div>${chart(cols, results, now)}${byWeek}${byPrice}${together}</div>`;
+    return `<div class="stats-view">${table}<div class="snote">Hover or tap a name for what it means. A dash means there isn’t enough data.</div>${chart(cols, results, now)}${byWeek}${byPrice}${together}</div>`;
   }
 
   return { polymarket, kalshiHistory, fromPolymarket, fromKalshi, combine, compute, correlation, calibration, weekly, html };
