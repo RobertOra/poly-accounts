@@ -192,9 +192,9 @@
 </div>
 <div class="updated" id="updated"></div>
 <main id="main"></main>
-<script src="kalshi.js?v=456f771211"></script>
+<script src="kalshi.js?v=429535b682"></script>
 <script src="stats.js?v=09f19aa207"></script>
-<script src="polyorders.js?v=88506793f8"></script>
+<script src="polyorders.js?v=62b05bb9e7"></script>
 <script>
 { const f = window.fetch.bind(window); window.fetch = (u, o = {}) => f(u, { ...o, signal: o.signal || AbortSignal.timeout(15000) }); }
 </script>
@@ -400,6 +400,8 @@
     if (value.status === 'fulfilled') d.value = value.value?.value;
     if (pnl.status === 'fulfilled') d.pnl = pnl.value?.points || [];
     if (positions.status === 'fulfilled') d.positions = positions.value;
+    // profit on the sales and redemptions in that list, added before it shows (a failure just leaves them without)
+    if (activity.status === 'fulfilled') await PolyOrders.profits(w, activity.value || []).catch(() => {});
     if (activity.status === 'fulfilled') d.activity = activity.value || [];
     if (cash.status === 'fulfilled') d.cash = cash.value;
     d.error = res.some(x => x.status === 'rejected') ? "Some data didn't load; it will retry." : null;
@@ -497,7 +499,7 @@
       <img class="mi" src="${esc(a.icon || '')}" alt="" loading="lazy">
       <div class="t"><div class="a">${esc(a.title || '')}</div>
         <div class="b">${kind}${a.outcome ? ` <span class="oc ${ocClass(a.outcome)}">${esc(a.outcome)}</span>` : ''}${a.type === 'TRADE' && a.price ? ' at ' + cents(a.price) : ''} · ${ago(a.timestamp)}</div></div>
-      <div class="r"><div class="a">${usd(a.usdc_size)}</div></div></a>`;
+      <div class="r"><div class="a">${usd(a.usdc_size)}</div>${a.pnl != null ? `<div class="b ${tone(a.pnl)}">${usd(a.pnl, true)}</div>` : ''}</div></a>`;
   }
   function pmOrders(w, d) {
     if (d.ordersErr && !d.orders) return `<div class="err">${esc(d.ordersErr)}</div>`;
@@ -633,12 +635,12 @@
         <div class="r"><div class="a ${tone(a.pnl)}">${usd(a.pnl, true)}</div></div>${rend(a.url)}`
     : `${ropen(a.url)}<span class="mi glyph" style="color:#fff;background:#0a9b6d;font-weight:700">K</span>
         <div class="t"><div class="a">${esc(a.title)}</div><div class="b">${a.type} <span class="oc ${a.side === 'Yes' ? 'yes' : 'no'}">${a.side}</span> at ${cents(a.price)} · ${ago(a.ts)}</div></div>
-        <div class="r"><div class="a">${usd(a.usd)}</div></div>${rend(a.url)}`;
+        <div class="r"><div class="a">${usd(a.usd)}</div>${a.pnl != null ? `<div class="b ${tone(a.pnl)}">${usd(a.pnl, true)}</div>` : ''}</div>${rend(a.url)}`;
   function kalshiCard(s) {
     const key = s.accountId + '-' + s.n, posValue = s.positions.reduce((t, p) => t + p.value, 0), { realized, series, rewardsInRange, open } = kalshiStats(s);
     seriesMap[key] = series;
     const rangeLabel = RANGES.find(r => r[0] === range)[1];
-    const actsAll = [...s.fills.map(f => ({ ...f, kind: 'fill' })), ...s.settlements.map(x => ({ ...x, kind: 'settle' })),
+    const actsAll = [...s.fills.map(f => ({ ...f, kind: 'fill' })), ...s.settlements.filter(x => !x.empty).map(x => ({ ...x, kind: 'settle' })),
       ...(s.rewards || []).map(r => ({ kind: 'reward', ts: r[0], amount: r[1], event: r[2] }))].sort((x, y) => y.ts - x.ts)
       ;
     const acts = actsAll.slice(0, 50), actsHidden = (s.fillsHidden || 0) + actsAll.length - acts.length;   // the 50 newest of everything; the rest is counted, not listed

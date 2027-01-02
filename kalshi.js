@@ -142,6 +142,33 @@ var KalshiClient = (() => {
     return bid > 0 && ask > 0 ? (bid + ask) / 2 : last;
   };
 
+  // Profit made by each fill that closed (part of) a position, against the average price paid, after fees. A market is
+  // left out when its fills don't add up to what is held or was settled: then some buy is missing from the history.
+  function saleProfits(fills, id, posRaw, setRaw) {
+    const byTicker = new Map(), out = new Map();
+    for (const f of [...fills].reverse()) (byTicker.get(f.ticker) || byTicker.set(f.ticker, []).get(f.ticker)).push(f);
+    for (const [ticker, list] of byTicker) {
+      let pos = 0, avg = 0, paid = 0;   // Yes contracts held (negative: No), their average Yes price, fees paid to get them
+      const made = [];
+      for (const f of list.sort((a, b) => parseTime(a.created_time) - parseTime(b.created_time))) {
+        const d = num(f, ['count_fp', 'count']) * (String(f.outcome_side || f.side).toLowerCase() === 'no' ? -1 : 1);
+        const price = num(f, ['yes_price_dollars'], ['yes_price']), fee = num(f, ['fee_cost_dollars', 'fee_cost']);
+        if (!d) continue;
+        if (!pos || Math.sign(pos) === Math.sign(d)) { avg = (pos * avg + d * price) / (pos + d); pos += d; paid += fee; continue; }
+        const k = Math.min(Math.abs(d), Math.abs(pos)), share = paid * k / Math.abs(pos);
+        made.push({ f, pnl: k * (price - avg) * Math.sign(pos) - share - fee * k / Math.abs(d) });
+        paid -= share;
+        if (Math.abs(d) > k) { avg = price; paid = fee * (Math.abs(d) - k) / Math.abs(d); }
+        pos = Math.abs(pos + d) < 1e-9 ? 0 : pos + d;
+      }
+      const held = posRaw.find(p => p.ticker === ticker), done = setRaw.find(s => s.ticker === ticker);
+      const expected = held ? num(held, ['position_fp', 'position'])
+        : done ? num(done, ['yes_count_fp', 'yes_count']) - num(done, ['no_count_fp', 'no_count']) : 0;
+      if (made.length && Math.abs(pos - expected) < 0.01) for (const m of made) out.set(id(m.f), m.pnl);
+    }
+    return out;
+  }
+
   async function subaccount(acct, n, cash) {
     const q = `subaccount=${n}`;
     const [posRaw, history, setRaw, ordersRaw, newest] = await Promise.all([
@@ -187,6 +214,7 @@ var KalshiClient = (() => {
         price: opens ? price : (side === 'Yes' ? num(o, ['yes_price_dollars'], ['yes_price']) : num(o, ['no_price_dollars'], ['no_price'])),
         remaining, cash: opens ? remaining * price : 0, ts: parseTime(o.created_time) };
     }).sort((a, b) => b.ts - a.ts);
+    const profits = saleProfits(fillsAll, id, posRaw, setRaw);
     const fills = fillsRaw.map(f => {
       const side = (f.side || 'yes').toLowerCase() === 'no' ? 'No' : 'Yes';
       const outcome = (f.outcome_side || f.side || 'yes').toLowerCase() === 'no' ? 'No' : 'Yes';
@@ -195,7 +223,7 @@ var KalshiClient = (() => {
       const price = shown === 'Yes' ? num(f, ['yes_price_dollars'], ['yes_price']) : num(f, ['no_price_dollars'], ['no_price']);
       const count = num(f, ['count_fp', 'count']);
       return { type: opens ? 'Bought' : 'Sold', ticker: f.ticker, url: urls[f.ticker] || '', title: titles[f.ticker] || f.ticker,
-        side: shown, count, price, usd: count * price, ts: parseTime(f.created_time) };
+        side: shown, count, price, usd: count * price, ts: parseTime(f.created_time), ...(profits.has(id(f)) ? { pnl: profits.get(id(f)) } : {}) };
     });
     // P&L per settled market = what the contracts were worth at settlement − cost − fees.
     // Not Kalshi's "revenue": when the bot held both Yes and No, the pairs are paid out by netting
@@ -227,6 +255,17 @@ var KalshiClient = (() => {
       let paid = 0;
       for (const f of fs) { const fee = num(f, ['fee_cost_dollars', 'fee_cost']); if (fee) { paid += fee; closed.push({ ticker: p.ticker, pnl: -fee, ts: parseTime(f.created_time) }); } }
       if (Math.abs(fees - paid) >= 0.005) closed.push({ ticker: p.ticker, pnl: -(fees - paid), ts: fallback });
+    }
+    // Sales in markets that have since settled count when they were made; the settlement keeps only the rest.
+    for (const x of settlements) {
+      if (posRaw.some(p => p.ticker === x.ticker)) continue;
+      for (const f of fillsAll) {
+        if (f.ticker !== x.ticker || !profits.has(id(f))) continue;
+        closed.push({ ticker: x.ticker, pnl: profits.get(id(f)), ts: parseTime(f.created_time) });
+        x.pnl -= profits.get(id(f));
+        x.sold = true;
+      }
+      if (x.sold && Math.abs(x.pnl) < 0.005) x.empty = true;   // everything had been sold: nothing left to report
     }
     return { n, nick: acct.nick, accountId: acct.id, cash, positions, orders: ordersRaw.length, orderList: orders, fills, settlements, closed,
       // every fill as [time, dollars traded] (count x the price of the contract that traded): feeds the card's Volume and trades line

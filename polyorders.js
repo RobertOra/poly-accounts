@@ -106,5 +106,65 @@ var PolyOrders = (() => {
     return out;
   };
 
-  return { load, share, fromRelay, toLink, fromLink };
+  // ---- profit on the activity rows that close something: a sale, a merge or a redemption (public data, no key) ----
+  const rowKey = a => [a.transaction_hash, a.type, a.token_id, a.size].join('|');
+  // history: every row of the markets concerned. Profit is against the average price paid, before fees. A market whose
+  // rows don't add up (a buy that isn't listed, tokens split or converted) gets no figures.
+  function profitsFrom(history) {
+    const order = a => (a.type === 'TRADE' ? (a.side === 'BUY' ? 0 : 2) : a.type === 'MERGE' ? 1 : 3);
+    const byMarket = new Map(), out = new Map();
+    for (const a of history) (byMarket.get(a.condition_id) || byMarket.set(a.condition_id, []).get(a.condition_id)).push(a);
+    for (const rows of byMarket.values()) {
+      const held = new Map(), made = [];   // token -> { n, cost }
+      const of = t => held.get(t) || held.set(t, { n: 0, cost: 0 }).get(t);
+      const take = (h, n) => { const cost = h.n ? h.cost * n / h.n : 0; h.n -= n; h.cost -= cost; return cost; };
+      let bad = false;
+      for (const a of rows.sort((x, y) => x.timestamp - y.timestamp || order(x) - order(y))) {
+        const size = +a.size || 0, got = +a.usdc_size || 0;
+        if (a.type === 'TRADE' && a.side === 'BUY') { const h = of(a.token_id); h.n += size; h.cost += got; }
+        else if (a.type === 'TRADE') { const h = of(a.token_id); if (size > h.n + 0.01) bad = true; else made.push([a, got - take(h, size)]); }
+        else if (a.type === 'MERGE') {
+          const both = [...held.values()].filter(h => h.n > size - 0.01);
+          if (both.length !== 2) bad = true; else made.push([a, got - take(both[0], size) - take(both[1], size)]);
+        } else if (a.type === 'REDEEM') {
+          // redeeming clears the market: what is left of the losing side cost money too
+          const h = held.get(a.token_id);
+          if (got > 0.005 && (!h || Math.abs(h.n - size) > 0.01)) bad = true;
+          else { let cost = 0; for (const x of held.values()) { cost += x.cost; x.n = 0; x.cost = 0; } made.push([a, got - cost]); }
+        } else if (a.type === 'SPLIT' || a.type === 'CONVERSION') bad = true;
+        if (bad) break;
+      }
+      if (!bad) for (const [a, pnl] of made) out.set(rowKey(a), pnl);
+    }
+    return out;
+  }
+  const closes = a => (a.type === 'TRADE' && a.side === 'SELL') || a.type === 'MERGE' || a.type === 'REDEEM';
+  const done = new Map();   // wallet -> { want, profits }: read again only when a new closing row appears
+  // sets .pnl on the closing rows of an account's latest activity
+  async function profits(wallet, latest) {
+    const rows = (latest || []).filter(closes);
+    if (!rows.length) return latest;
+    const want = rows.map(rowKey).join();
+    let saved = done.get(wallet);
+    if (saved?.want !== want) {
+      const ids = [...new Set(rows.map(a => a.condition_id))];
+      const history = [];
+      let cursor = '';
+      for (let i = 0; i < 10; i++) {
+        const r = await fetch(`https://data-api.polymarket.com/v2/activity?user=${wallet}&condition_id=${ids.join(',')}&limit=500${cursor ? '&cursor=' + encodeURIComponent(cursor) : ''}`,
+          { cache: 'no-store', signal: AbortSignal.timeout(20000) });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const j = await r.json();
+        history.push(...(j.data || []));
+        cursor = j.pagination?.has_more ? j.pagination.next_cursor : '';
+        if (!cursor) break;
+      }
+      saved = { want, profits: cursor ? new Map() : profitsFrom(history) };   // cut short: nothing can be trusted
+      done.set(wallet, saved);
+    }
+    for (const a of rows) { const pnl = saved.profits.get(rowKey(a)); if (pnl !== undefined) a.pnl = pnl; }
+    return latest;
+  }
+
+  return { load, share, fromRelay, toLink, fromLink, profits, profitsFrom };
 })();
